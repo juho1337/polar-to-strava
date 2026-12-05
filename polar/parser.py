@@ -25,6 +25,7 @@ from domain import (
     TrackPoint,
     Zone,
 )
+from polar.current_session import is_current_training_session, parse_current_training_session
 from polar.errors import PolarImportError, PolarLoadError, PolarValidationError
 from polar.training_session import parse_training_session
 
@@ -105,6 +106,8 @@ def parse_activity(path: Path | str, timezone_override: timezone | None = None) 
     activity_path = Path(path)
     try:
         payload = load_activity_json(activity_path)
+        if is_current_training_session(payload):
+            return parse_current_training_session(payload, activity_path, timezone_override)
         if "exercises" in payload or "startTime" in payload:
             return parse_training_session(payload, activity_path, timezone_override)
         if "summary" in payload and "date" in payload:

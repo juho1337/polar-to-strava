@@ -3,6 +3,9 @@
 from collections.abc import Iterator
 from pathlib import Path
 
+# Polar exports have used both `training-session-<time>...` and `training-session_<time>...`.
+SESSION_PREFIXES = ("training-session-", "training-session_")
+
 
 def iter_activity_files(export_directory: Path | str) -> Iterator[Path]:
     """Yield activity JSON files lazily in deterministic order."""
@@ -13,7 +16,7 @@ def iter_activity_files(export_directory: Path | str) -> Iterator[Path]:
         path
         for path in root.rglob("*")
         if path.is_file()
-        and path.name.lower().startswith("training-session-")
+        and path.name.lower().startswith(SESSION_PREFIXES)
         and path.suffix.lower() == ".json"
     )
     yield from sorted(paths, key=lambda path: (path.name.lower(), str(path).lower()))
