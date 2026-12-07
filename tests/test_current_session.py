@@ -368,3 +368,31 @@ def test_multiple_exercises_are_combined(tmp_path: Path) -> None:
     activity = parse_activity(write(tmp_path, payload))
     assert len(activity.laps) == 4
     assert sum(len(lap.trackpoints) for lap in activity.laps) == len(activity.trackpoints)
+
+
+def test_route_waypoint_just_outside_the_exercise_is_reported_not_moved(tmp_path: Path) -> None:
+    payload = make_session()
+    points = payload["exercises"][0]["routes"]["route"]["wayPoints"]
+    points.append({"latitude": 1.0, "longitude": 1.0, "elapsedMillis": -500})
+    activity = parse_activity(write(tmp_path, payload))
+    assert (
+        "route_waypoints_dropped_within_one_second_of_exercise_bounds:1"
+        in activity.extensions["diagnostics"]
+    )
+    assert all(p.timestamp >= activity.started_at for p in activity.trackpoints)
+    assert not any(p.location and p.location.latitude == 1.0 for p in activity.trackpoints)
+
+
+def test_exercise_without_laps_is_covered_when_another_has_laps(tmp_path: Path) -> None:
+    payload = make_session()
+    second = deepcopy(payload["exercises"][0])
+    second["startTime"] = "2030-06-01T12:01:00"
+    second["stopTime"] = "2030-06-01T12:01:10"
+    second["routes"]["route"]["startTime"] = "2030-06-01T12:01:00"
+    second["laps"] = {}
+    payload["stopTime"] = "2030-06-01T12:01:10"
+    payload["exercises"].append(second)
+    activity = parse_activity(write(tmp_path, payload))
+    assert len(activity.laps) == 3
+    assert "lap_added_for_exercise_without_laps:1" in activity.extensions["diagnostics"]
+    assert sum(len(lap.trackpoints) for lap in activity.laps) == len(activity.trackpoints)

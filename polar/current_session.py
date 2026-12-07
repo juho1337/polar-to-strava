@@ -67,6 +67,9 @@ _SAMPLE_FIELDS = {
     "CADENCE": "cadence",
 }
 _TOLERANCE_S = 0.02
+_EDGE = timedelta(
+    seconds=1
+)  # boundary rounding: a waypoint this close outside the exercise is edge noise
 _MAX_OFFSET_MINUTES = 14 * 60
 
 
@@ -182,7 +185,7 @@ def _route_points(
     if not isinstance(waypoints, Sequence) or isinstance(waypoints, (str, bytes)):
         raise ValueError("route wayPoints must be an array")
     points: list[tuple[datetime, float, float, float | None]] = []
-    undatable = outside = 0
+    undatable = outside = edge = 0
     for item in waypoints:
         if not isinstance(item, Mapping):
             raise ValueError("route waypoint must be an object")
@@ -195,21 +198,21 @@ def _route_points(
             undatable += 1
             continue
         at = route_start + timedelta(seconds=elapsed)
-        if at < start - timedelta(seconds=1) or at > end + timedelta(seconds=1):
-            outside += 1
+        if at < start or at > end:
+            # Never move a recorded instant onto a boundary. A waypoint within one second of the bounds
+            # (rounding of the last fix) is dropped and counted separately from real out-of-range points.
+            if at < start - _EDGE or at > end + _EDGE:
+                outside += 1
+            else:
+                edge += 1
             continue
-        points.append(
-            (
-                min(max(at, start), end),
-                latitude,
-                longitude,
-                _number(item.get("altitude"), "altitude"),
-            )
-        )
+        points.append((at, latitude, longitude, _number(item.get("altitude"), "altitude")))
     if undatable:
         diagnostics.add(f"route_waypoints_without_time:{undatable}")
     if outside:
         diagnostics.add(f"route_waypoints_outside_exercise:{outside}")
+    if edge:
+        diagnostics.add(f"route_waypoints_dropped_within_one_second_of_exercise_bounds:{edge}")
     return points
 
 
@@ -345,6 +348,7 @@ def parse_current_training_session(
     exercise_distances: list[float | None] = []
     pauses = 0
     effective_ends: list[datetime] = []
+    lapless: list[tuple[datetime, datetime]] = []
     for exercise in exercises:
         offset = _offset(exercise, payload, timezone_override)
         start = _time(exercise.get("startTime"), offset, "exercise startTime")
@@ -370,7 +374,11 @@ def parse_current_training_session(
             recorded = [p.distance_m for p in exercise_points if p.distance_m is not None]
             distance = max(recorded) if recorded else None
         exercise_distances.append(distance)
-        lap_bounds.extend(_lap_bounds(exercise, start, duration_s, diagnostics))
+        exercise_laps = _lap_bounds(exercise, start, duration_s, diagnostics)
+        if exercise_laps:
+            lap_bounds.extend(exercise_laps)
+        else:
+            lapless.append((start, end))
         pauses += len(exercise.get("pauseTimes") or [])
         if any(
             isinstance(stream, Mapping) and str(stream.get("type", "")).startswith("LEFT_CRANK")
@@ -382,16 +390,28 @@ def parse_current_training_session(
 
     stopped_at = max([stopped_at, *effective_ends])
     points = tuple(sorted(all_points, key=lambda point: point.timestamp))
+    if lap_bounds and lapless:
+        # optional laps in one exercise must not make another exercise unimportable: cover it structurally
+        diagnostics.add(f"lap_added_for_exercise_without_laps:{len(lapless)}")
+        lap_bounds.extend((lap_start, lap_end, {}) for lap_start, lap_end in lapless)
     if lap_bounds:
         lap_bounds.sort(key=lambda item: item[0])
+        lap_starts = {item[0] for item in lap_bounds}
         laps_list: list[Lap] = []
-        for index, (lap_start, lap_end, raw) in enumerate(lap_bounds, 1):
+        assigned: list[list[TrackPoint]] = []
+        for index, (lap_start, lap_end, _raw) in enumerate(lap_bounds, 1):
             last = index == len(lap_bounds)
-            members = tuple(
-                p
-                for p in points
-                if lap_start <= p.timestamp < lap_end or (last and p.timestamp == lap_end)
+            assigned.append(
+                [
+                    p
+                    for p in points
+                    if lap_start <= p.timestamp < lap_end
+                    or (p.timestamp == lap_end and (last or p.timestamp not in lap_starts))
+                ]
             )
+        for index, ((lap_start, lap_end, raw), members) in enumerate(
+            zip(lap_bounds, assigned, strict=True), 1
+        ):
             laps_list.append(
                 Lap(
                     index=index,
@@ -400,11 +420,10 @@ def parse_current_training_session(
                     distance_m=_number(raw.get("distanceMeters"), "lap distanceMeters"),
                     ascent_m=_number(raw.get("ascentMeters"), "lap ascentMeters"),
                     descent_m=_number(raw.get("descentMeters"), "lap descentMeters"),
-                    trackpoints=members,
+                    trackpoints=tuple(members),
                 )
             )
-        covered = sum(len(lap.trackpoints) for lap in laps_list)
-        if covered != len(points):
+        if sum(len(lap.trackpoints) for lap in laps_list) != len(points):
             raise ValueError("sample timestamp falls outside all explicit laps")
         laps = tuple(laps_list)
     else:

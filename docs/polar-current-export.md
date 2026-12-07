@@ -25,8 +25,20 @@ as `training-session-*.json` and `training-session_*.json`.
 
 `unmapped_sample_type:<T>`, `left_crank_power_not_mapped` (unresolved, see [polar-altitude-power](polar-altitude-power.md)),
 `transition_route_not_mapped`, `route_waypoints_without_time:<n>`, `route_waypoints_outside_exercise:<n>`, `auto_laps_ignored:<n>`,
-`pause_times_not_applied:<n>`, `zones_not_mapped:<type>`, `lap_remainder_added`, `unmapped_sport_id:<id>`. The personal
+`pause_times_not_applied:<n>`, `zones_not_mapped:<type>`, `lap_remainder_added`, `lap_added_for_exercise_without_laps:<n>`,
+`route_waypoints_dropped_within_one_second_of_exercise_bounds:<n>`, `unmapped_sport_id:<id>`. The personal
 `physicalInformation` profile (birthday, weight, height, sex, thresholds) is never copied.
+
+## Source inventory and loss policy
+
+The audit counts raw observations of the current format itself (finite sample values, route waypoints with coordinates;
+`NaN` is a missing sample, never zero) and compares them with the FIT, so `source_<sensor>_loss` and the migration
+exclusion work for this format as for the legacy one. Adapter diagnostics reach the audit as `adapter_<code>` warnings.
+A route waypoint is never moved onto a boundary: outside the exercise it is dropped and reported. Waypoints within one
+second outside the exercise (the final fix is rounded; 496 real files had exactly one) are reported as
+`route_waypoints_dropped_within_one_second_of_exercise_bounds` and are not a loss; farther or undated waypoints are a
+loss. A real export of 3,484 files then had 15 sessions with real source loss (13 GPS, 2 altitude), previously invisible.
+An exercise without laps next to one with laps gets a structural lap, reported.
 
 ## Evidence for the sport ids
 
