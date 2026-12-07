@@ -261,3 +261,12 @@ def test_edge_waypoint_is_reported_but_far_waypoint_is_a_source_loss(tmp_path: P
     activity = parse_activity(path2)
     warnings = _warnings(activity, _source_info(path2)[1], _domain_counts(activity))
     assert "source_gps_loss" in warnings
+
+
+def test_source_metadata_reads_the_current_format_timezone_offset(tmp_path: Path) -> None:
+    from services.audit import _source_metadata
+    from tests.test_current_session import make_session, write
+
+    metadata = _source_metadata(write(tmp_path, make_session()))
+    assert metadata["source_timezone_offset_minutes"] == 180
+    assert metadata["source_local_start"] == "2030-06-01T12:00:00"

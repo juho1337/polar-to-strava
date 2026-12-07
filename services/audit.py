@@ -184,7 +184,8 @@ def _source_metadata(path: Path) -> dict[str, Any]:
     return {
         "source_local_start": payload.get("startTime", payload.get("start-time")),
         "source_timezone_offset_minutes": first.get(
-            "timezoneOffset", first.get("timeZoneOffset", payload.get("timeZoneOffset"))
+            "timezoneOffsetMinutes",
+            first.get("timezoneOffset", first.get("timeZoneOffset", payload.get("timeZoneOffset"))),
         ),
         "source_duration": payload.get("duration"),
         "source_distance": payload.get("distance", first.get("distance")),
