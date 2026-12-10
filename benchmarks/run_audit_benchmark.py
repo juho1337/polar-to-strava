@@ -167,6 +167,7 @@ def fingerprint(output: Path) -> dict[str, str]:
         row.pop("output_fit", None)
     summary = report["summary"]
     summary.pop("elapsed_seconds", None)
+    summary.pop("stage_seconds", None)
     summary.pop("activities_per_second", None)
     report.pop("output_root", None)
     report.pop("source_root", None)
