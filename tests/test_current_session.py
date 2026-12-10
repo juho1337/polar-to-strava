@@ -451,3 +451,16 @@ def test_multi_exercise_heart_rate_summary_is_not_taken_from_the_first_exercise(
     one = tmp_path / "one"
     one.mkdir()
     assert parse_activity(write(one, single)).average_heart_rate_bpm == 100
+
+
+def test_coarse_sample_intervals_are_judged_by_the_last_observation(tmp_path: Path) -> None:
+    payload = make_session()
+    payload["exercises"][0]["durationMillis"] = payload["durationMillis"] = 8_000
+    payload["exercises"][0]["stopTime"] = payload["stopTime"] = "2030-06-01T12:00:08"
+    payload["exercises"][0]["samples"]["samples"] = [
+        {"type": "HEART_RATE", "intervalMillis": 5000, "values": [100.0, 110.0]}
+    ]
+    payload["exercises"][0]["laps"] = {}
+    payload["exercises"][0]["routes"] = {}
+    activity = parse_activity(write(tmp_path, payload))
+    assert [p.heart_rate.bpm for p in activity.trackpoints if p.heart_rate] == [100, 110]

@@ -150,7 +150,8 @@ def _sample_slots(
             raise ValueError(f"{kind} samples require a positive intervalMillis")
         if not isinstance(values, Sequence) or isinstance(values, (str, bytes)):
             raise ValueError(f"{kind} samples require a values array")
-        if len(values) * interval_ms / 1000.0 > duration_s + 1.0 + _TOLERANCE_S:
+        # the last observation is at index len-1; a stream shorter than its interval grid is still inside
+        if max(len(values) - 1, 0) * interval_ms / 1000.0 > duration_s + 1.0 + _TOLERANCE_S:
             raise ValueError("sample timestamp falls outside its exercise")
         for index, raw in enumerate(values):
             value = _stream_value(raw, str(kind))

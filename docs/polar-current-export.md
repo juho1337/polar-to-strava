@@ -37,7 +37,7 @@ exclusion work for this format as for the legacy one. Adapter diagnostics reach 
 A route waypoint is never moved onto a boundary: outside the exercise it is dropped and reported. Waypoints within one
 second outside the exercise (the final fix is rounded; 496 real files had exactly one) are reported as
 `route_waypoints_dropped_within_one_second_of_exercise_bounds` and are not a loss; farther or undated waypoints are a
-loss. A real export of 3,484 files then had 15 sessions with real source loss (13 GPS, 2 altitude), previously invisible.
+loss. A real export of 3,484 files then had 12 sessions with real source loss (10 GPS, 2 altitude), previously invisible.
 An exercise without laps next to one with laps gets a structural lap, reported.
 
 ## Evidence for the sport ids
