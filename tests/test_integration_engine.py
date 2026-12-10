@@ -261,7 +261,7 @@ def test_audit_summary_parity(audited: tuple[Path, Path]) -> None:
     )
     summary = results(lines)["summary"]
     report = json.loads((output / "migration-audit.json").read_text(encoding="utf-8"))
-    console = Console(record=True, width=100)
+    console = Console(record=True, width=400)  # wide: long CI temp paths must not wrap
     AuditProgressRenderer(console, output).print_summary(report)
     rendered = console.export_text()
     for label, field in AUDIT_LABELS.items():
