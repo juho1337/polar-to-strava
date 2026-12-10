@@ -282,11 +282,17 @@ def _lap_bounds(
             diagnostics.add("lap_end_clamped_to_exercise_end")
         bounds.append((start + timedelta(seconds=previous), lap_end, raw))
         previous = min(split, duration_s) if split > duration_s else split
-    if bounds and duration_s - previous > _TOLERANCE_S:
+    remainder = duration_s - previous
+    if bounds and remainder > _TOLERANCE_S:
         diagnostics.add("lap_remainder_added")
         bounds.append(
             (start + timedelta(seconds=previous), start + timedelta(seconds=duration_s), {})
         )
+    elif bounds and remainder > 0:
+        # a remainder within the tolerance is absorbed by the last lap so that no instant stays uncovered
+        diagnostics.add("lap_end_extended_to_exercise_end")
+        last_start, _last_end, last_raw = bounds[-1]
+        bounds[-1] = (last_start, start + timedelta(seconds=duration_s), last_raw)
     return bounds
 
 
@@ -458,10 +464,17 @@ def parse_current_training_session(
     calories = _number(payload.get("calories"), "session calories")
     avg_hr = _number(payload.get("hrAvg"), "hrAvg")
     max_hr = _number(payload.get("hrMax"), "hrMax")
-    if avg_hr is None:
-        avg_hr = _heart_rate_stat(exercises[0], "avg")
-    if max_hr is None:
-        max_hr = _heart_rate_stat(exercises[0], "max")
+    # Exercise statistics describe one exercise. For a single exercise they are the activity's; for several, the
+    # maximum is the largest exercise maximum and the average is left unknown (never a guess from one exercise).
+    if len(exercises) == 1:
+        if avg_hr is None:
+            avg_hr = _heart_rate_stat(exercises[0], "avg")
+        if max_hr is None:
+            max_hr = _heart_rate_stat(exercises[0], "max")
+    elif max_hr is None:
+        maxima = [_heart_rate_stat(exercise, "max") for exercise in exercises]
+        if all(value is not None for value in maxima):
+            max_hr = max(value for value in maxima if value is not None)
     device_id = payload.get("deviceId")
     model = (
         (payload.get("product") or {}).get("modelName")

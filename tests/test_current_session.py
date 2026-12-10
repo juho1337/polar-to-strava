@@ -416,3 +416,38 @@ def test_a_tolerated_lap_overrun_is_clamped_inside_the_activity(tmp_path: Path) 
     activity = parse_activity(write(tmp_path, payload))
     assert activity.laps[-1].ended_at == activity.ended_at
     assert "lap_end_clamped_to_exercise_end" in activity.extensions["diagnostics"]
+
+
+def test_a_final_lap_remainder_within_tolerance_is_absorbed(tmp_path: Path) -> None:
+    payload = make_session()
+    laps = payload["exercises"][0]["laps"]["laps"]
+    laps[-1].update(splitTimeMillis=9_990, durationMillis=laps[-1]["durationMillis"] - 10)
+    activity = parse_activity(write(tmp_path, payload))
+    assert activity.laps[-1].ended_at == activity.ended_at
+    assert "lap_end_extended_to_exercise_end" in activity.extensions["diagnostics"]
+    assert sum(len(lap.trackpoints) for lap in activity.laps) == len(activity.trackpoints)
+
+
+def test_multi_exercise_heart_rate_summary_is_not_taken_from_the_first_exercise(
+    tmp_path: Path,
+) -> None:
+    payload = make_session()
+    del payload["hrAvg"], payload["hrMax"]
+    first = payload["exercises"][0]
+    first["statistics"] = {"statistics": [{"type": "HEART_RATE", "avg": 100, "max": 112}]}
+    second = deepcopy(first)
+    second["startTime"] = "2030-06-01T12:01:00"
+    second["stopTime"] = "2030-06-01T12:01:10"
+    second["routes"]["route"]["startTime"] = "2030-06-01T12:01:00"
+    second["statistics"] = {"statistics": [{"type": "HEART_RATE", "avg": 150, "max": 190}]}
+    payload["stopTime"] = "2030-06-01T12:01:10"
+    payload["exercises"].append(second)
+    activity = parse_activity(write(tmp_path, payload))
+    assert activity.maximum_heart_rate_bpm == 190
+    assert activity.average_heart_rate_bpm is None
+    single = make_session()
+    del single["hrAvg"], single["hrMax"]
+    single["exercises"][0]["statistics"] = first["statistics"]
+    one = tmp_path / "one"
+    one.mkdir()
+    assert parse_activity(write(one, single)).average_heart_rate_bpm == 100
