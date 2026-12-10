@@ -29,6 +29,7 @@ from domain import Activity, Sport
 from fit import FITBuilder, FITWriter
 from fit.builder import SPORTS, fit_time
 from polar import PolarImporter
+from polar.current_session import SPORT_IDS, is_current_training_session
 from services.audit_cache import CACHE_FILENAME, AuditCache, entry_key
 from services.migration import (
     MANIFEST_VERSION,
@@ -64,6 +65,8 @@ def _source_info(path: Path) -> tuple[str | None, dict[str, int]]:
         return None, result
     if not isinstance(payload, dict):
         return None, result
+    if is_current_training_session(payload):
+        return _current_source_info(payload, result)
     sports: list[str] = []
     exercises = payload.get("exercises")
     if not isinstance(exercises, list):
@@ -106,6 +109,64 @@ def _source_info(path: Path) -> tuple[str | None, dict[str, int]]:
     return ",".join(sorted(set(sports))) if sports else None, result
 
 
+CURRENT_SOURCE_STREAMS = {
+    "HEART_RATE": "hr",
+    "SPEED": "speed",
+    "DISTANCE": "distance",
+    "ALTITUDE": "altitude",
+    "TEMPERATURE": "temperature",
+    "CADENCE": "cadence",
+}
+
+
+def _present(value: Any) -> bool:
+    """A source sample exists when it is a finite number; Polar writes missing samples as "NaN"."""
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and value == value  # noqa: PLR0124 - NaN check
+        and abs(value) != float("inf")
+    )
+
+
+def _current_source_info(
+    payload: dict[str, Any], result: dict[str, int]
+) -> tuple[str | None, dict[str, int]]:
+    """Inventory raw sensor observations of a current-format session (SPEC-006)."""
+    sport = payload.get("sport")
+    sport_id = str(sport.get("id")) if isinstance(sport, dict) and sport.get("id") else None
+    name = SPORT_IDS.get(sport_id or "", f"POLAR_SPORT_{sport_id}" if sport_id else "UNKNOWN")
+    for exercise in payload.get("exercises") or []:
+        if not isinstance(exercise, dict):
+            continue
+        container = exercise.get("samples")
+        streams = container.get("samples") if isinstance(container, dict) else None
+        sensor_altitude = False
+        for stream in streams if isinstance(streams, list) else []:
+            if not isinstance(stream, dict) or not isinstance(stream.get("values"), list):
+                continue
+            kind = str(stream.get("type"))
+            count = sum(_present(value) for value in stream["values"])
+            if kind in CURRENT_SOURCE_STREAMS:
+                result[CURRENT_SOURCE_STREAMS[kind]] += count
+                sensor_altitude = sensor_altitude or (kind == "ALTITUDE" and count > 0)
+            elif kind.startswith("LEFT_CRANK"):
+                result["left_crank_power"] += count
+        routes = exercise.get("routes")
+        route = routes.get("route") if isinstance(routes, dict) else None
+        waypoints = route.get("wayPoints") if isinstance(route, dict) else None
+        for item in waypoints if isinstance(waypoints, list) else []:
+            if (
+                isinstance(item, dict)
+                and _present(item.get("latitude"))
+                and _present(item.get("longitude"))
+            ):
+                result["gps"] += 1
+                if not sensor_altitude and _present(item.get("altitude")):
+                    result["altitude"] += 1
+    return name, result
+
+
 def _source_metadata(path: Path) -> dict[str, Any]:
     """Extract small review fields without interpreting unresolved local time."""
     try:
@@ -123,7 +184,8 @@ def _source_metadata(path: Path) -> dict[str, Any]:
     return {
         "source_local_start": payload.get("startTime", payload.get("start-time")),
         "source_timezone_offset_minutes": first.get(
-            "timezoneOffset", first.get("timeZoneOffset", payload.get("timeZoneOffset"))
+            "timezoneOffsetMinutes",
+            first.get("timezoneOffset", first.get("timeZoneOffset", payload.get("timeZoneOffset"))),
         ),
         "source_duration": payload.get("duration"),
         "source_distance": payload.get("distance", first.get("distance")),
@@ -216,6 +278,18 @@ def _check_fit(fit: FitFile, activity: Activity) -> dict[str, int]:
     return counts
 
 
+EDGE_WAYPOINT_PREFIX = "route_waypoints_dropped_within_one_second_of_exercise_bounds:"
+
+
+def _edge_waypoints_dropped(activity: Activity) -> int:
+    """Waypoints within one second outside the exercise are rounding noise; they stay reported, not a loss."""
+    total = 0
+    for code in activity.extensions.get("diagnostics") or ():
+        if isinstance(code, str) and code.startswith(EDGE_WAYPOINT_PREFIX):
+            total += int(code[len(EDGE_WAYPOINT_PREFIX) :])
+    return total
+
+
 def _warnings(activity: Activity, source: dict[str, int], counts: dict[str, int]) -> list[str]:
     warnings: list[str] = []
     for sensor in ("gps", "hr"):
@@ -231,6 +305,8 @@ def _warnings(activity: Activity, source: dict[str, int], counts: dict[str, int]
         warnings.append("no_trackpoints")
     if activity.extensions.get("route_points_outside_exercise"):
         warnings.append("route_outside_exercise_inside_session")
+    for code in activity.extensions.get("diagnostics") or ():
+        warnings.append(f"adapter_{code}")  # keep adapter findings visible in the audit
     if activity.extensions.get("source_laps_unapplied"):
         warnings.append("source_laps_unapplied")
     if activity.duration.total_seconds() <= 0 or activity.duration.total_seconds() > 86400:
@@ -241,8 +317,10 @@ def _warnings(activity: Activity, source: dict[str, int], counts: dict[str, int]
         warnings.append("generic_sport_fallback")
     if source["left_crank_power"] and not counts["power"]:
         warnings.append("unresolved_left_crank_power")
+    edge_noise = _edge_waypoints_dropped(activity)
     for sensor in SENSORS:
-        if sensor != "power" and source[sensor] > counts[sensor]:
+        expected = source[sensor] - (edge_noise if sensor == "gps" else 0)
+        if sensor != "power" and expected > counts[sensor]:
             warnings.append(f"source_{sensor}_loss")
     points = activity.trackpoints
     if any(b.timestamp < a.timestamp for a, b in zip(points, points[1:], strict=False)):

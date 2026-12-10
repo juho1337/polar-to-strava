@@ -223,3 +223,50 @@ def test_timezone_override_conflicting_with_source_is_rejected(tmp_path: Path) -
         MigrationAudit(PolarImporter(), ActivityValidator()).run(
             source, tmp_path / "output", config=config
         )
+
+
+def test_source_inventory_counts_current_format_observations(tmp_path: Path) -> None:
+    from services.audit import _source_info
+    from tests.test_current_session import make_session, write
+
+    payload = make_session()
+    payload["exercises"][0]["routes"]["route"]["wayPoints"].append(
+        {"latitude": 1.0, "longitude": 1.0, "elapsedMillis": -500}
+    )
+    sport, counts = _source_info(write(tmp_path, payload))
+    assert sport == "RUNNING"
+    assert counts["hr"] == 9  # one NaN in the fixture is not an observation
+    assert counts["gps"] == 4  # includes the waypoint the adapter drops; the audit reports it
+    assert counts["speed"] == 2
+    assert counts["distance"] == 10
+
+
+def test_edge_waypoint_is_reported_but_far_waypoint_is_a_source_loss(tmp_path: Path) -> None:
+    from polar.parser import parse_activity
+    from services.audit import _domain_counts, _source_info, _warnings
+    from tests.test_current_session import make_session, write
+
+    payload = make_session()
+    waypoints = payload["exercises"][0]["routes"]["route"]["wayPoints"]
+    waypoints.append({"latitude": 1.0, "longitude": 1.0, "elapsedMillis": 10_400})
+    path = write(tmp_path, payload)
+    activity = parse_activity(path)
+    warnings = _warnings(activity, _source_info(path)[0:2][1], _domain_counts(activity))
+    assert "source_gps_loss" not in warnings
+    assert any(w.startswith("adapter_route_waypoints_dropped_within_one_second") for w in warnings)
+    waypoints.append({"latitude": 1.0, "longitude": 1.0, "elapsedMillis": 60_000})
+    far = tmp_path / "far"
+    far.mkdir()
+    path2 = write(far, payload)
+    activity = parse_activity(path2)
+    warnings = _warnings(activity, _source_info(path2)[1], _domain_counts(activity))
+    assert "source_gps_loss" in warnings
+
+
+def test_source_metadata_reads_the_current_format_timezone_offset(tmp_path: Path) -> None:
+    from services.audit import _source_metadata
+    from tests.test_current_session import make_session, write
+
+    metadata = _source_metadata(write(tmp_path, make_session()))
+    assert metadata["source_timezone_offset_minutes"] == 180
+    assert metadata["source_local_start"] == "2030-06-01T12:00:00"
