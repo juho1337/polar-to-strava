@@ -269,6 +269,9 @@ def test_audit_summary_parity(audited: tuple[Path, Path]) -> None:
         assert line.split()[-1] == str(summary[field]), label
     assert "Workspace:" in rendered and str(output.name) in rendered
     assert summary["workspace"] == str(output)
+    assert {"fit_build_verify", "fit_validate", "parse_validate"} <= set(
+        summary["stage_seconds"]
+    )  # forwarded to the host
 
 
 def test_status_details_cover_cli_detail_lines(tmp_path: Path) -> None:
