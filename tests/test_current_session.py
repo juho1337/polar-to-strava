@@ -396,3 +396,23 @@ def test_exercise_without_laps_is_covered_when_another_has_laps(tmp_path: Path) 
     assert len(activity.laps) == 3
     assert "lap_added_for_exercise_without_laps:1" in activity.extensions["diagnostics"]
     assert sum(len(lap.trackpoints) for lap in activity.laps) == len(activity.trackpoints)
+
+
+def test_waypoints_at_the_same_instant_stay_separate_observations(tmp_path: Path) -> None:
+    payload = make_session()
+    points = payload["exercises"][0]["routes"]["route"]["wayPoints"]
+    points.append({"latitude": 7.0, "longitude": 8.0, "elapsedMillis": 0})
+    activity = parse_activity(write(tmp_path, payload))
+    located = [p for p in activity.trackpoints if p.location is not None]
+    assert len(located) == len(points)
+    assert sum(1 for p in located if p.timestamp == activity.started_at) == 2
+    assert any(p.location and p.location.latitude == 7.0 for p in located)
+
+
+def test_a_tolerated_lap_overrun_is_clamped_inside_the_activity(tmp_path: Path) -> None:
+    payload = make_session()
+    laps = payload["exercises"][0]["laps"]["laps"]
+    laps[-1].update(splitTimeMillis=10_010, durationMillis=laps[-1]["durationMillis"] + 10)
+    activity = parse_activity(write(tmp_path, payload))
+    assert activity.laps[-1].ended_at == activity.ended_at
+    assert "lap_end_clamped_to_exercise_end" in activity.extensions["diagnostics"]

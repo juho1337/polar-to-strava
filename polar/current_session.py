@@ -276,8 +276,12 @@ def _lap_bounds(
             raise ValueError("lap splitTimeMillis and durationMillis are inconsistent")
         if split > duration_s + _TOLERANCE_S:
             raise ValueError("last lap splitTime exceeds exercise duration")
-        bounds.append((start + timedelta(seconds=previous), start + timedelta(seconds=split), raw))
-        previous = split
+        # a split within the tolerance beyond the exercise end is clamped: laps must lie inside the activity
+        lap_end = start + timedelta(seconds=min(split, duration_s))
+        if split > duration_s:
+            diagnostics.add("lap_end_clamped_to_exercise_end")
+        bounds.append((start + timedelta(seconds=previous), lap_end, raw))
+        previous = min(split, duration_s) if split > duration_s else split
     if bounds and duration_s - previous > _TOLERANCE_S:
         diagnostics.add("lap_remainder_added")
         bounds.append(
@@ -291,15 +295,22 @@ def _trackpoints(
     route: list[tuple[datetime, float, float, float | None]],
 ) -> list[TrackPoint]:
     has_sensor_altitude = any("altitude_m" in values for values in slots.values())
-    merged: dict[datetime, dict[str, float]] = {at: dict(values) for at, values in slots.items()}
+    # keyed by (instant, ordinal): the first observation at an instant joins the sensor slot, further route
+    # waypoints at the very same instant stay separate observations instead of overwriting each other
+    merged: dict[tuple[datetime, int], dict[str, float]] = {
+        (at, 0): dict(values) for at, values in slots.items()
+    }
     for at, latitude, longitude, altitude in route:
-        values = merged.setdefault(at, {})
+        ordinal = 0
+        while "latitude" in merged.get((at, ordinal), {}):
+            ordinal += 1
+        values = merged.setdefault((at, ordinal), {})
         values["latitude"] = latitude
         values["longitude"] = longitude
         if altitude is not None and not has_sensor_altitude:
             values["altitude_m"] = altitude
     points: list[TrackPoint] = []
-    for at, values in sorted(merged.items()):
+    for (at, _ordinal), values in sorted(merged.items(), key=lambda item: item[0]):
         points.append(
             TrackPoint(
                 timestamp=at,
