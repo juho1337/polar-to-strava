@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import time
 from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
@@ -38,7 +39,6 @@ from services.migration import (
 from services.service_models import AuditPhase, AuditProgress
 from services.validation import ActivityValidator
 from strava.models import MigrationManifest
-from strava.state import UploadStateStore
 
 PROGRESS_INTERVAL_S = 0.25
 
@@ -479,16 +479,54 @@ def timezone_apply(request: TimezoneApplyRequest, context: Context) -> dict[str,
 
 
 def _submitted_ids(workspace: Path) -> set[str]:
-    """Activities with any submission attempt in the recovery database (read only)."""
+    """Activities with any submission history, read without touching the recovery database.
+
+    Opened read-only and never through ``UploadStateStore`` (its constructor may migrate the schema,
+    which SPEC-007 forbids here). Both the current and the legacy schema are understood; anything
+    unreadable refuses the request instead of guessing.
+    """
     path = state_path(workspace)
     if not path.exists():
         return set()
-    with UploadStateStore(path) as store:
-        return {
-            record.stable_activity_id
-            for record in store.records()
-            if record.attempts or record.legacy_attempt_count
-        }
+    try:
+        db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
+    except sqlite3.Error as error:
+        raise EngineError(
+            "state_unreadable", "The upload history could not be read.", field="workspace"
+        ) from error
+    try:
+        db.execute("PRAGMA query_only=ON")
+        tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        found: set[str] = set()
+        if "submission_attempts" in tables:
+            found |= {
+                r[0] for r in db.execute("SELECT stable_activity_id FROM submission_attempts")
+            }
+            found |= {
+                r[0]
+                for r in db.execute(
+                    "SELECT stable_activity_id FROM recovery_activities WHERE legacy_attempt_count>0"
+                )
+            }
+        if "uploads" in tables:  # schema 1: any sign of an attempt counts
+            found |= {
+                r[0]
+                for r in db.execute(
+                    "SELECT stable_activity_id FROM uploads WHERE attempt_count>0 "
+                    "OR strava_upload_id IS NOT NULL OR strava_activity_id IS NOT NULL"
+                )
+            }
+        if not tables & {"submission_attempts", "uploads"}:
+            raise EngineError(
+                "state_unreadable", "The upload history has an unknown layout.", field="workspace"
+            )
+        return found
+    except sqlite3.Error as error:
+        raise EngineError(
+            "state_unreadable", "The upload history could not be read.", field="workspace"
+        ) from error
+    finally:
+        db.close()
 
 
 def timezone_revert(request: TimezoneRevertRequest, context: Context) -> dict[str, Any]:
@@ -591,6 +629,11 @@ def _delete_stale_fits(workspace: Path, relative_paths: Mapping[str, str | None]
     """Delete generated FITs of reverted activities; never anything outside ``<workspace>/fits``."""
     root = (workspace / "fits").resolve()
     warnings: list[str] = []
+    # A symlinked fits folder would turn an outside directory into the trusted root: delete nothing then.
+    if root.parent != workspace.resolve():
+        return [
+            f"fit_folder_outside_workspace_ignored:{identifier}" for identifier in relative_paths
+        ]
     for identifier, relative in relative_paths.items():
         if not relative:
             continue

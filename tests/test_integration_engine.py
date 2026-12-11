@@ -880,7 +880,9 @@ def test_timezone_revert_restores_unresolved_state_and_leaves_the_source_untouch
     ids = _apply_all(source, output)
     manifest = MigrationManifest.load(output)[0]
     fits = [
-        output / a.fit.relative_path for a in manifest.activities if a.stable_activity_id in ids
+        output / a.fit.relative_path
+        for a in manifest.activities
+        if a.stable_activity_id in ids and a.fit.relative_path
     ]
     assert fits and all(p.exists() for p in fits)
     source_before = _tree_hash(source)
@@ -972,3 +974,56 @@ def test_stale_fit_deletion_never_leaves_the_workspace_fits_folder(tmp_path: Pat
     )
     assert not inside.exists() and outside.exists() and sibling.exists()
     assert sorted(w.split(":")[0] for w in warnings) == ["fit_outside_workspace_ignored"] * 3
+
+
+def test_stale_fit_deletion_refuses_a_symlinked_fits_folder(tmp_path: Path) -> None:
+    from integration.commands_audit import _delete_stale_fits
+
+    outside = tmp_path / "elsewhere"
+    outside.mkdir()
+    victim = outside / "keep.fit"
+    victim.write_bytes(b"x")
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    try:
+        (workspace / "fits").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("symlinks are not available")
+    warnings = _delete_stale_fits(workspace, {"a": "fits/keep.fit"})
+    assert victim.exists() and warnings == ["fit_folder_outside_workspace_ignored:a"]
+
+
+def test_history_check_is_read_only_and_never_migrates_a_legacy_database(tmp_path: Path) -> None:
+    import sqlite3
+
+    from integration.commands_audit import _submitted_ids
+    from strava.state_migration import V1_COLUMNS
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    path = workspace / "migration-state.sqlite3"
+    db = sqlite3.connect(path)
+    db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("INSERT INTO metadata VALUES('schema_version','1')")
+    columns = ",".join(f"{c} TEXT" for c in sorted(V1_COLUMNS))
+    db.execute(f"CREATE TABLE uploads({columns})")
+    db.execute(
+        "INSERT INTO uploads(stable_activity_id, attempt_count) VALUES('sent','2'),('fresh','0')"
+    )
+    db.commit()
+    db.close()
+    before = hashlib.sha256(path.read_bytes()).hexdigest()
+    assert _submitted_ids(workspace) == {"sent"}
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == before
+    assert [p.name for p in workspace.iterdir()] == ["migration-state.sqlite3"]  # no backup
+
+
+def test_unreadable_history_refuses_instead_of_guessing(tmp_path: Path) -> None:
+    from integration.commands_audit import _submitted_ids
+
+    workspace = tmp_path / "ws"
+    workspace.mkdir()
+    (workspace / "migration-state.sqlite3").write_bytes(b"not a database at all" * 20)
+    with pytest.raises(Exception) as caught:
+        _submitted_ids(workspace)
+    assert getattr(caught.value, "code", "") == "state_unreadable"
