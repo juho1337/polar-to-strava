@@ -152,6 +152,17 @@ class TimezoneApplyRequest(TimezonePreviewRequest):
     workers: int | None = Field(default=None, ge=1)
 
 
+class TimezoneRevertRequest(WorkspaceRequest):
+    """SPEC-007: remove manual timezone overrides of activities that were never submitted."""
+
+    source: Path
+    activity_ids: list[str] = Field(min_length=1)
+    config: Path | None = None
+    confirm: bool = False
+    incremental: bool = False
+    workers: int | None = Field(default=None, ge=1)
+
+
 class ReportExportRequest(WorkspaceRequest):
     destination: Path
     format: Literal["json", "csv", "markdown"] = "json"
