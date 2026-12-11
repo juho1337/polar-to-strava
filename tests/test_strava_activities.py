@@ -268,10 +268,10 @@ def test_lookup_never_changes_recovery_state_or_workspace_files(tmp_path: Path) 
     assert after == before
 
 
-def test_version_command_reports_contract_1_1_and_the_command() -> None:
+def test_version_command_reports_contract_1_2_and_the_command() -> None:
     _, lines, _ = call("version", {})
     summary = results(lines)["summary"]
-    assert summary["contract"] == "1.1" and "strava.activities.list" in summary["commands"]
+    assert summary["contract"] == "1.2" and "strava.activities.list" in summary["commands"]
     assert summary["capabilities"]["activity_lookup"] is True
     assert json.dumps(summary)  # serializable
 

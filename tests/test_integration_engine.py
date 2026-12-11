@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import subprocess
@@ -95,7 +96,7 @@ def test_version_and_every_command_registered() -> None:
     code, lines, _ = call("version", {})
     assert code == 0
     summary = results(lines)["summary"]
-    assert summary["contract"] == "1.1" and summary["commands"] == sorted(COMMANDS)
+    assert summary["contract"] == "1.2" and summary["commands"] == sorted(COMMANDS)
     validate(lines)
 
 
@@ -828,3 +829,146 @@ def test_missing_workspace_and_internal_errors_do_not_leak(tmp_path: Path) -> No
     assert results(lines)["error"]["code"] == "workspace_not_found"
     code, lines, text = call("status", {"workspace": str(tmp_path)})  # no manifest
     assert code == 1 and results(lines)["error"]["code"] == "validation_error"
+
+
+# --- SPEC-007: timezone.revert -------------------------------------------------------------
+
+
+def _apply_all(source: Path, output: Path) -> list[str]:
+    _, lines, _ = call("timezone.list_unresolved", {"workspace": str(output)})
+    ids = [item["stable_activity_id"] for item in results(lines)["summary"]["activities"]]
+    request = {
+        "workspace": str(output),
+        "source": str(source),
+        "iana_zone": "Europe/Helsinki",
+        "choices": [{"stable_activity_id": value} for value in ids],
+        "workers": 1,
+        "confirm": True,
+    }
+    call("timezone.apply", request)
+    return ids
+
+
+def _revert(source: Path, output: Path, ids: list[str], **extra: Any) -> dict[str, Any]:
+    request = {
+        "workspace": str(output),
+        "source": str(source),
+        "activity_ids": ids,
+        "workers": 1,
+        **extra,
+    }
+    _, lines, _ = call("timezone.revert", request)
+    return results(lines)
+
+
+def _tree_hash(root: Path) -> dict[str, str]:
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(root.glob("*.json"))}
+
+
+def test_timezone_revert_requires_confirmation(audited: tuple[Path, Path]) -> None:
+    source, output = audited
+    ids = _apply_all(source, output)
+    before = (output / "migration-config.json").read_text(encoding="utf-8")
+    assert _revert(source, output, ids)["error"]["code"] == "confirmation_required"
+    assert (output / "migration-config.json").read_text(encoding="utf-8") == before
+
+
+def test_timezone_revert_restores_unresolved_state_and_leaves_the_source_untouched(
+    audited: tuple[Path, Path],
+) -> None:
+    source, output = audited
+    ids = _apply_all(source, output)
+    manifest = MigrationManifest.load(output)[0]
+    fits = [
+        output / a.fit.relative_path for a in manifest.activities if a.stable_activity_id in ids
+    ]
+    assert fits and all(p.exists() for p in fits)
+    source_before = _tree_hash(source)
+
+    final = _revert(source, output, ids, confirm=True)
+
+    summary = final["summary"]
+    assert summary["reverted"] == 2 and summary["notice"] == "no_upload_was_started_or_retried"
+    assert {a["status_after"] for a in summary["activities"]} == {"requires_configuration"}
+    assert not any(p.exists() for p in fits)  # stale FITs are gone
+    assert load_migration_config(output / "migration-config.json").activity_overrides == {}
+    _, lines, _ = call("timezone.list_unresolved", {"workspace": str(output)})
+    assert results(lines)["summary"]["total"] == 2
+    assert _tree_hash(source) == source_before  # original export byte-identical
+
+    # a different correction afterwards must not reuse the old FIT
+    _, lines, _ = call(
+        "timezone.apply",
+        {
+            "workspace": str(output),
+            "source": str(source),
+            "choices": [{"stable_activity_id": ids[0], "offset": "+05:00"}],
+            "workers": 1,
+            "confirm": True,
+        },
+    )
+    applied = results(lines)["summary"]["activities"][0]
+    manifest = MigrationManifest.load(output)[0]
+    entry = next(a for a in manifest.activities if a.stable_activity_id == ids[0])
+    assert entry.time.resolved_utc_start is not None
+    assert (
+        entry.time.resolved_utc_start.isoformat().replace("+00:00", "Z") == applied["resulting_utc"]
+    )
+
+
+def test_timezone_revert_is_all_or_nothing_and_repeat_reports_no_override(
+    audited: tuple[Path, Path],
+) -> None:
+    source, output = audited
+    ids = _apply_all(source, output)
+    config_before = (output / "migration-config.json").read_text(encoding="utf-8")
+    mixed = _revert(source, output, [ids[0], "0" * 24], confirm=True)
+    assert mixed["error"]["code"] == "validation_failed"
+    codes = {
+        i["stable_activity_id"]: i["errors"][0]["code"] for i in mixed["error"]["details"]["items"]
+    }
+    assert codes == {"0" * 24: "no_override"}
+    assert (output / "migration-config.json").read_text(encoding="utf-8") == config_before
+
+    assert _revert(source, output, ids, confirm=True)["summary"]["reverted"] == 2
+    again = _revert(source, output, ids, confirm=True)
+    assert again["error"]["code"] == "validation_failed"
+    assert {i["errors"][0]["code"] for i in again["error"]["details"]["items"]} == {"no_override"}
+
+
+def test_timezone_revert_refuses_activities_with_upload_history(
+    audited: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import integration.commands_audit as commands_audit
+
+    source, output = audited
+    ids = _apply_all(source, output)
+    monkeypatch.setattr(commands_audit, "_submitted_ids", lambda workspace: {ids[0]})
+    config_before = (output / "migration-config.json").read_text(encoding="utf-8")
+    fits_before = sorted(p.name for p in (output / "fits").glob("*.fit"))
+    result = _revert(source, output, ids, confirm=True)
+    assert result["error"]["code"] == "validation_failed"
+    assert [i["errors"][0]["code"] for i in result["error"]["details"]["items"]] == [
+        "upload_exists"
+    ]
+    assert (output / "migration-config.json").read_text(encoding="utf-8") == config_before
+    assert sorted(p.name for p in (output / "fits").glob("*.fit")) == fits_before
+
+
+def test_stale_fit_deletion_never_leaves_the_workspace_fits_folder(tmp_path: Path) -> None:
+    from integration.commands_audit import _delete_stale_fits
+
+    workspace = tmp_path / "ws"
+    (workspace / "fits").mkdir(parents=True)
+    inside = workspace / "fits" / "a.fit"
+    inside.write_bytes(b"x")
+    outside = tmp_path / "outside.fit"
+    outside.write_bytes(b"x")
+    sibling = workspace / "keep.fit"
+    sibling.write_bytes(b"x")
+    warnings = _delete_stale_fits(
+        workspace,
+        {"a": "fits/a.fit", "b": "../outside.fit", "c": "keep.fit", "d": "fits/../keep.fit"},
+    )
+    assert not inside.exists() and outside.exists() and sibling.exists()
+    assert sorted(w.split(":")[0] for w in warnings) == ["fit_outside_workspace_ignored"] * 3

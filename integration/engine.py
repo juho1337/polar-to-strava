@@ -57,6 +57,7 @@ from integration.requests import (
     TimezoneApplyRequest,
     TimezoneListRequest,
     TimezonePreviewRequest,
+    TimezoneRevertRequest,
     UploadDryRunRequest,
     UploadRunRequest,
 )
@@ -118,6 +119,7 @@ COMMANDS: dict[str, Command] = {
     "timezone.list_unresolved": Command(TimezoneListRequest, commands_audit.timezone_list),
     "timezone.preview": Command(TimezonePreviewRequest, commands_audit.timezone_preview),
     "timezone.apply": Command(TimezoneApplyRequest, commands_audit.timezone_apply),
+    "timezone.revert": Command(TimezoneRevertRequest, commands_audit.timezone_revert),
 }
 
 
@@ -154,7 +156,7 @@ def _validation_error(error: PydanticValidationError) -> EngineError:
 def _failed_count(command: str, summary: dict[str, Any]) -> int:
     if command == "audit":
         return int(summary.get("failed", 0))
-    if command == "timezone.apply":
+    if command in {"timezone.apply", "timezone.revert"}:
         return int(summary.get("audit", {}).get("failed", 0))
     return 0
 

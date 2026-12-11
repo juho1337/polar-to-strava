@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from pydantic import ValidationError as PydanticValidationError
 
 from core.atomic import atomic_write_text
-from integration.commands_migration import load_audit_rows
+from integration.commands_migration import load_audit_rows, state_path
 from integration.context import Context
 from integration.contract import EngineError
 from integration.lock import WorkspaceLock
@@ -22,6 +23,7 @@ from integration.requests import (
     TimezoneChoice,
     TimezoneListRequest,
     TimezonePreviewRequest,
+    TimezoneRevertRequest,
 )
 from integration.snapshots import audit_activity_dict, audit_progress_dict, audit_summary_dict
 from polar import PolarImporter
@@ -36,6 +38,7 @@ from services.migration import (
 from services.service_models import AuditPhase, AuditProgress
 from services.validation import ActivityValidator
 from strava.models import MigrationManifest
+from strava.state import UploadStateStore
 
 PROGRESS_INTERVAL_S = 0.25
 
@@ -473,3 +476,130 @@ def timezone_apply(request: TimezoneApplyRequest, context: Context) -> dict[str,
         ),
         "notice": "no_upload_was_started_or_retried",
     }
+
+
+def _submitted_ids(workspace: Path) -> set[str]:
+    """Activities with any submission attempt in the recovery database (read only)."""
+    path = state_path(workspace)
+    if not path.exists():
+        return set()
+    with UploadStateStore(path) as store:
+        return {
+            record.stable_activity_id
+            for record in store.records()
+            if record.attempts or record.legacy_attempt_count
+        }
+
+
+def timezone_revert(request: TimezoneRevertRequest, context: Context) -> dict[str, Any]:
+    """SPEC-007: undo manual timezone overrides; refuses anything with upload history."""
+    if not request.confirm:
+        raise EngineError(
+            "confirmation_required",
+            "Reverting timezone corrections requires explicit confirmation.",
+            field="confirm",
+        )
+    ids = list(dict.fromkeys(request.activity_ids))
+    path = _config_path(request.workspace, request.config)
+    with WorkspaceLock(request.workspace, "timezone.revert"):
+        existing = load_migration_config(path if path.exists() else None)
+        submitted = _submitted_ids(request.workspace)
+        available = {
+            stable_activity_id(source_sha256(p)) for p in PolarImporter().scan(request.source)
+        }
+        errors: list[dict[str, Any]] = []
+        for identifier in ids:
+            code = message = None
+            if identifier not in existing.activity_overrides:
+                code, message = "no_override", "The activity has no manual timezone correction."
+            elif identifier in submitted:
+                code, message = (
+                    "upload_exists",
+                    "The activity has upload history; its timezone correction cannot be reverted.",
+                )
+            elif identifier not in available:
+                code, message = (
+                    "source_mismatch",
+                    "The selected source no longer contains this activity as audited.",
+                )
+            if code is not None:
+                errors.append(
+                    {
+                        "stable_activity_id": identifier,
+                        "ok": False,
+                        "errors": [{"code": code, "message": message}],
+                    }
+                )
+        if errors:
+            raise EngineError(
+                "validation_failed",
+                "Some activities cannot be reverted; nothing was changed.",
+                field="activity_ids",
+                details={"items": errors},
+            )
+        manifest, _ = MigrationManifest.load(request.workspace)
+        status_before = {a.stable_activity_id: a.migration.status for a in manifest.activities}
+        fit_paths = {
+            a.stable_activity_id: a.fit.relative_path
+            for a in manifest.activities
+            if a.stable_activity_id in ids and a.fit.relative_path
+        }
+        remaining = {
+            key: {"timezone_offset": value.timezone_offset}
+            for key, value in existing.activity_overrides.items()
+            if key not in ids
+        }
+        document = {
+            "config_version": existing.config_version,
+            "activity_overrides": remaining,
+            "review_requirements": existing.review_requirements,
+        }
+        atomic_write_text(path, json.dumps(document, indent=2))
+        load_migration_config(path)  # the written file must round-trip through the engine's schema
+        warnings = _delete_stale_fits(request.workspace, fit_paths)
+        report = _audit_under_lock(
+            context,
+            source=request.source,
+            workspace=request.workspace,
+            config=path,
+            incremental=request.incremental,
+            workers=request.workers,
+        )
+    _emit_activities(context, report)
+    rows = {row["stable_activity_id"]: row for row in report["activities"]}
+    return {
+        "reverted": len(ids),
+        "config_path": str(path),
+        "activities": [
+            {
+                "stable_activity_id": identifier,
+                "status_before": status_before.get(identifier),
+                "status_after": rows.get(identifier, {}).get("migration_status"),
+                "reason_after": rows.get(identifier, {}).get("migration_reason"),
+            }
+            for identifier in ids
+        ],
+        "warnings": warnings,
+        "audit": audit_summary_dict(
+            report, str(request.workspace), str(request.workspace / "migration-audit.md")
+        ),
+        "notice": "no_upload_was_started_or_retried",
+    }
+
+
+def _delete_stale_fits(workspace: Path, relative_paths: Mapping[str, str | None]) -> list[str]:
+    """Delete generated FITs of reverted activities; never anything outside ``<workspace>/fits``."""
+    root = (workspace / "fits").resolve()
+    warnings: list[str] = []
+    for identifier, relative in relative_paths.items():
+        if not relative:
+            continue
+        target = (workspace / relative).resolve()
+        if root not in target.parents or target.suffix.lower() != ".fit":
+            warnings.append(f"fit_outside_workspace_ignored:{identifier}")
+            continue
+        try:
+            target.unlink(missing_ok=True)
+        except OSError:
+            warnings.append(f"fit_delete_failed:{identifier}")
+    return warnings

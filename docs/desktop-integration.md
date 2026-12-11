@@ -1,4 +1,4 @@
-# Desktop integration contract (1.1)
+# Desktop integration contract (1.2)
 
 The Python engine is the only migration engine. A desktop host (the future JuhoRunLab app)
 drives it through `polar-to-strava-engine`, never by parsing CLI text. Specification:
@@ -48,6 +48,7 @@ polar-to-strava-engine <command>          # or: python -m integration <command>
 | `timezone.list_unresolved` | `from_date`, `to_date`, `sport`, `reason`, `config?` | none | no |
 | `timezone.preview` | `choices[]`, `iana_zone?` | none | no |
 | `timezone.apply` | as preview plus `source`, `confirm`, `config?`, `incremental?` | config + audit outputs | no |
+| `timezone.revert` | `source`, `activity_ids[]`, `confirm`, `config?`, `incremental?` (SPEC-007, contract 1.2) | config + audit outputs, deletes the reverted activities' generated FITs | no |
 
 `selector` is exactly one of `{"limit": n}`, `{"activity_id": "..."}`, `{"all": true}`, optionally
 with `from_date`/`to_date`. Writing commands (`audit`, `upload.*`, `reset`, `timezone.apply`)
@@ -164,3 +165,8 @@ See [packaging](packaging.md) for the measured Windows executable, startup time 
 ## Future UI component mapping
 
 See [SPEC-004](../specs/004-desktop-integration-contract.md#ui-component-mapping-future-informative).
+
+## Reverting a timezone correction (1.2, SPEC-007)
+
+`timezone.revert` removes manual timezone overrides of the listed activities and reruns the audit; they return to `requires_configuration`. It needs `confirm: true` and is all-or-nothing: an id without an override (`no_override`), with any upload history (`upload_exists`) or missing from the source (`source_mismatch`) fails the whole request with `validation_failed` and per-item `details.items`. Generated FITs of reverted activities are deleted (only inside `<workspace>/fits`) so a later correction cannot reuse a FIT with the old start time. Original Polar files and the recovery database are never modified; nothing is uploaded. To change a correction: revert, then `timezone.apply` again. Hosts check `version.contract >= 1.2` first.
+
