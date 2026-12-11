@@ -117,3 +117,5 @@ Interpretation:
 | `fit_validate` | conformance and count checks on the decoded FIT (existing files: full decode) |
 
 Cache hits (`--incremental`) and activities that failed before a stage add nothing for that stage. The timings are not part of rows, manifests or the timing-free benchmark projection, so output fingerprints are unchanged.
+
+First measurement with the new timings (synthetic `realistic` profile, 48 files, 74 MB, seed 1, default workers, 2026-12-11): wall 35.4 s, worker total 461 s (2 of the deliberate defect files fail). `fit_build_verify` 92.2 %, `fit_validate` 4.8 %, `parse_validate` 2.5 %, `source_read` 0.4 %, `disk_write_verify` 0.2 %. Disk and parsing are not bottlenecks; FIT construction with its verification round trip is.
