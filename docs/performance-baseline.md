@@ -103,3 +103,19 @@ Interpretation:
 - **Equivalence:** manifest JSON/CSV, configuration template, every FIT byte and the
   timing-free audit report projection are identical to the baseline for default cold,
   default warm, incremental cold and incremental warm runs (fingerprints in the result JSON).
+
+## Per-stage timings in every audit (2026-12-11)
+
+`summary.stage_seconds` of the audit report (and of the desktop `audit.summary` event; additive within contract 1.x) now splits the work of one run into stages, in wall seconds **summed over all workers** (the work is CPU bound, so the sum exceeds `elapsed_seconds`):
+
+| Key | What it measures |
+| --- | --- |
+| `source_read` | source scan details: the extra JSON loads for sport, counts and metadata |
+| `parse_validate` | import (parse, laps, timezone) and domain validation |
+| `fit_build_verify` | FIT encoding plus the builder's decode/verify round trip |
+| `disk_write_verify` | atomic FIT write plus SHA-256 proof that the file holds the verified bytes |
+| `fit_validate` | conformance and count checks on the decoded FIT (existing files: full decode) |
+
+Cache hits (`--incremental`) and activities that failed before a stage add nothing for that stage. The timings are not part of rows, manifests or the timing-free benchmark projection, so output fingerprints are unchanged.
+
+First measurement with the new timings (synthetic `realistic` profile, 48 files, 74 MB, seed 1, default workers, 2026-12-11): wall 35.4 s, worker total 461 s (2 of the deliberate defect files fail). `fit_build_verify` 92.2 %, `fit_validate` 4.8 %, `parse_validate` 2.5 %, `source_read` 0.4 %, `disk_write_verify` 0.2 %. Disk and parsing are not bottlenecks; FIT construction with its verification round trip is.

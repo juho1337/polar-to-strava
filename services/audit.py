@@ -417,8 +417,11 @@ def _process_one(
     stable_id = stable_activity_id(fingerprint)
     relative_hash = hashlib.sha256(relative.encode("utf-8")).hexdigest()[:10]
     target = fit_directory / f"{fingerprint}-{relative_hash}.fit"
+    stages: dict[str, float] = {}
+    mark = perf_counter()
     sport, source_counts = _source_info(path)
     source_metadata = _source_metadata(path)
+    stages["source_read"] = perf_counter() - mark
     row: dict[str, Any] = {
         "source": relative,
         "source_filename": path.name,
@@ -434,7 +437,10 @@ def _process_one(
         "failure_stage": None,
         "error": None,
         "warnings": [],
+        # Wall seconds per stage of this one activity; removed from the row by MigrationAudit.run (never written to reports).
+        "stage_seconds": stages,
     }
+    mark = perf_counter()
     try:
         if timezone_override is not None:
             if not isinstance(importer, PolarImporter):
@@ -462,9 +468,11 @@ def _process_one(
         )
         row["timezone_resolution_source"] = "unresolved"
         row["manual_override_used"] = False
+        stages["parse_validate"] = perf_counter() - mark
         return row
     row["parsed"] = True
     validation = validator.validate(activity)
+    stages["parse_validate"] = perf_counter() - mark
     row["validation_issues"] = [issue.code for issue in validation.issues]
     if not validation.is_valid:
         row.update(
@@ -504,9 +512,12 @@ def _process_one(
     if target.exists() and not overwrite:
         row["status"] = "skipped_existing"
     else:
+        mark = perf_counter()
         try:
             content, verified = FITBuilder().build_verified(activity)
+            stages["fit_build_verify"] = perf_counter() - mark
         except Exception as error:
+            stages["fit_build_verify"] = perf_counter() - mark
             row.update(
                 status="failed",
                 failure_stage="fit_generation",
@@ -514,12 +525,15 @@ def _process_one(
                 error_type=type(error).__name__,
             )
             return row
+        mark = perf_counter()
         try:
             FITWriter().write(content, target)
             # The builder decoded these exact bytes (CRC + conformance); prove the file holds them.
             if file_sha256(target) != hashlib.sha256(content).hexdigest():
                 raise OSError("written FIT differs from verified bytes")
+            stages["disk_write_verify"] = perf_counter() - mark
         except OSError as error:
+            stages["disk_write_verify"] = perf_counter() - mark
             row.update(
                 status="failed",
                 failure_stage="fit_write",
@@ -528,6 +542,7 @@ def _process_one(
             )
             return row
         row["status"] = "converted"
+    mark = perf_counter()
     try:
         if verified is not None and content is not None:
             fit_counts, size = _check_fit(verified, activity), len(content)
@@ -536,7 +551,9 @@ def _process_one(
             fit_counts, size = _decode_fit(target, activity)
             fit_hash = file_sha256(target)
         row.update(fit_counts=fit_counts, fit_bytes=size, fit_valid=True, fit_sha256=fit_hash)
+        stages["fit_validate"] = perf_counter() - mark
     except Exception as error:
+        stages["fit_validate"] = perf_counter() - mark
         row.update(
             status="failed",
             failure_stage="fit_decode_validation",
@@ -743,6 +760,7 @@ class MigrationAudit:
         if progress:
             progress(AuditProgress(AuditPhase.PROCESSING_ACTIVITIES, total=len(paths)))
         rows: list[dict[str, Any]] = []
+        stage_seconds: dict[str, float] = {}
         fit_valid = 0
         warning_count = 0
         failed = 0
@@ -788,6 +806,8 @@ class MigrationAudit:
                 cache_hits += 1
             else:
                 row = next(computed)
+                for stage, seconds in row.pop("stage_seconds", {}).items():
+                    stage_seconds[stage] = stage_seconds.get(stage, 0.0) + seconds
             if cache is not None:
                 cache.remember(keys[index], row)
             rows.append(row)
@@ -880,6 +900,10 @@ class MigrationAudit:
                     row.get("fit_bytes", 0) for row in rows if row["status"] == "converted"
                 ),
                 "elapsed_seconds": duration,
+                # Summed over all workers (CPU-bound work, so the sum exceeds wall time); cache hits add nothing.
+                "stage_seconds": {
+                    name: round(value, 3) for name, value in sorted(stage_seconds.items())
+                },
                 "activities_per_second": len(rows) / duration if duration else 0,
                 "earliest": min((row["started_at"] for row in dated), default=None),
                 "latest": max((row["started_at"] for row in dated), default=None),

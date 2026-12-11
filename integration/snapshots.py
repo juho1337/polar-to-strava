@@ -122,6 +122,7 @@ def audit_summary_dict(report: dict[str, Any], workspace: str, report_path: str)
         "failure_stages": summary["failure_stages"],
         "failure_categories": summary["failure_categories"],
         "elapsed_s": summary["elapsed_seconds"],
+        "stage_seconds": summary.get("stage_seconds", {}),
         "activities_per_second": summary["activities_per_second"],
         "total_fit_bytes": summary["total_fit_bytes"],
         "generated_fit_bytes": summary["generated_fit_bytes"],

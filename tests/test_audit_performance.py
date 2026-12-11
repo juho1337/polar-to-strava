@@ -25,7 +25,7 @@ from services.service_models import AuditPhase, AuditProgress
 from services.validation import ActivityValidator
 
 SAMPLE = Path(__file__).parent / "samples" / "training-session-sanitized.json"
-VOLATILE = ("elapsed_seconds", "activities_per_second")
+VOLATILE = ("elapsed_seconds", "activities_per_second", "stage_seconds")
 OUTPUTS = (
     "migration-manifest.json",
     "migration-manifest.csv",
@@ -357,3 +357,35 @@ def test_worker_counts_never_exceed_the_platform_pool_limit(
     assert audit_module.limit_workers(200) == 61
     assert audit_module.limit_workers(0) == 1
     assert audit_module.limit_workers(4) == 4
+
+
+def test_stage_timings_are_reported_in_the_summary_but_never_in_rows_or_manifests(
+    tmp_path: Path,
+) -> None:
+    source = make_source(tmp_path)
+    report = run(source, tmp_path / "out", workers=1)
+    stages = report["summary"]["stage_seconds"]
+    assert {
+        "source_read",
+        "parse_validate",
+        "fit_build_verify",
+        "disk_write_verify",
+        "fit_validate",
+    } <= set(stages)
+    assert all(isinstance(value, float) and value >= 0 for value in stages.values())
+    assert all("stage_seconds" not in row for row in report["activities"])
+    assert "stage_seconds" not in (tmp_path / "out" / "migration-manifest.json").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_cache_hits_add_no_stage_time_and_failed_stages_are_still_measured(tmp_path: Path) -> None:
+    source = make_source(tmp_path)
+    first = run(source, tmp_path / "out", workers=1, incremental=True)
+    second = run(source, tmp_path / "out", workers=1, incremental=True)
+    assert second["summary"]["stage_seconds"].get("fit_build_verify", 0.0) == 0.0
+    assert (
+        second["summary"]["stage_seconds"].get("fit_validate", 0.0) == 0.0
+    )  # only the broken file is processed
+    assert first["summary"]["stage_seconds"]["fit_build_verify"] > 0
+    assert second["summary"]["failed"] == first["summary"]["failed"] == 1
