@@ -1005,15 +1005,22 @@ def test_history_check_is_read_only_and_never_migrates_a_legacy_database(tmp_pat
     db = sqlite3.connect(path)
     db.execute("CREATE TABLE metadata(key TEXT PRIMARY KEY, value TEXT)")
     db.execute("INSERT INTO metadata VALUES('schema_version','1')")
-    columns = ",".join(f"{c} TEXT" for c in sorted(V1_COLUMNS))
+    columns = ",".join(
+        f"{c} {'INTEGER' if c == 'attempt_count' else 'TEXT'}" for c in sorted(V1_COLUMNS)
+    )
     db.execute(f"CREATE TABLE uploads({columns})")
     db.execute(
-        "INSERT INTO uploads(stable_activity_id, attempt_count) VALUES('sent','2'),('fresh','0')"
+        "INSERT INTO uploads(stable_activity_id, attempt_count, status) VALUES"
+        "('sent',2,'failed'),('fresh',0,'pending')"
+    )
+    db.execute(
+        "INSERT INTO uploads(stable_activity_id, attempt_count, status, latest_attempt_at) "
+        "VALUES('uncertain',0,'uncertain','2024-01-01T00:00:00Z')"
     )
     db.commit()
     db.close()
     before = hashlib.sha256(path.read_bytes()).hexdigest()
-    assert _submitted_ids(workspace) == {"sent"}
+    assert _submitted_ids(workspace) == {"sent", "uncertain"}
     assert hashlib.sha256(path.read_bytes()).hexdigest() == before
     assert [p.name for p in workspace.iterdir()] == ["migration-state.sqlite3"]  # no backup
 

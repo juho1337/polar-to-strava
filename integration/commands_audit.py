@@ -478,6 +478,32 @@ def timezone_apply(request: TimezoneApplyRequest, context: Context) -> dict[str,
     }
 
 
+def _legacy_row_is_fresh(row: sqlite3.Row) -> bool:
+    """True only for a schema-1 row that provably never reached Strava (same rule as the migration)."""
+    count = row["attempt_count"]
+    if type(count) is not int or count != 0:
+        return False
+    if any(
+        row[key] is not None
+        for key in (
+            "strava_upload_id",
+            "strava_activity_id",
+            "last_http_status",
+            "first_attempt_at",
+            "latest_attempt_at",
+            "completed_at",
+        )
+    ):
+        return False
+    category = row["last_error_category"]
+    if row["status"] == "pending":
+        return not category and not row["last_error_message"]
+    return row["status"] == "local_file_changed" and category in {
+        "missing_fit",
+        "fit_hash_mismatch",
+    }
+
+
 def _submitted_ids(workspace: Path) -> set[str]:
     """Activities with any submission history, read without touching the recovery database.
 
@@ -508,14 +534,12 @@ def _submitted_ids(workspace: Path) -> set[str]:
                     "SELECT stable_activity_id FROM recovery_activities WHERE legacy_attempt_count>0"
                 )
             }
-        if "uploads" in tables:  # schema 1: any sign of an attempt counts
-            found |= {
-                r[0]
-                for r in db.execute(
-                    "SELECT stable_activity_id FROM uploads WHERE attempt_count>0 "
-                    "OR strava_upload_id IS NOT NULL OR strava_activity_id IS NOT NULL"
-                )
-            }
+        if "uploads" in tables:  # schema 1: mirror state_migration's conservative "fresh" rule
+            db.row_factory = sqlite3.Row
+            for row in db.execute("SELECT * FROM uploads"):
+                if not _legacy_row_is_fresh(row):
+                    found.add(str(row["stable_activity_id"]))
+            db.row_factory = None
         if not tables & {"submission_attempts", "uploads"}:
             raise EngineError(
                 "state_unreadable", "The upload history has an unknown layout.", field="workspace"
