@@ -15,11 +15,13 @@ Merged: SPEC-001/002 upload recovery, rate limiting and duplicate-response handl
 ## Open PRs
 | PR | Content | State |
 | --- | --- | --- |
-| #13 `feat/audit-stage-timings` (issue #12) | `summary.stage_seconds` (source_read, parse_validate, fit_build_verify, disk_write_verify, fit_validate); fixes the CI-only failure of `test_audit_summary_parity` (path wrapping at width 100, failing on main since #9) | 573 tests, ruff/black/mypy clean locally; Codex requested 2026-12-11 |
+| #15 `spec/timezone-revert` | SPEC-007 `timezone.revert` (contract 1.2): undo manual timezone corrections of never-submitted activities | 578 tests, lint clean; Codex requested; owner confirms the spec's conservative decisions |
+
+#13 (stage timings) is merged.
 
 ## Next tasks
 1. Owner decision needed for faster FIT verification (SPEC-003 D3, out of scope without differential tests): a faster verified decoder is the only way past ~2.3x cold.
-2. `timezone.revert` (undo of an applied timezone override) needs a spec; requested by the app's timezone UX (juho-run-lab #31).
+2. (done, #15) `timezone.revert`; host UI is juho-run-lab#38.
 3. Fake-Strava contract tests for resume after kill, 429 and status polling already exist (`tests/test_strava_*`); extend only if Codex or the owner finds a gap.
 4. Branch cleanup: `develop`, `spec-001-foundation`, `docs/simplify-sdd-workflow`, `feat/desktop-integration-contract`, `perf/audit-baseline-profiling`, `spec/strava-activity-lookup`, `chore/ai-development-workflow` are all merged into main (ask the owner before deleting).
 
