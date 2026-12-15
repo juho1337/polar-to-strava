@@ -41,7 +41,7 @@ from strava.progress import snapshot
 from strava.rate_limit import RateLimitPolicy, RateWait
 from strava.recovery import Action, Code, RecoveryEvent, RecoveryRecord
 from strava.state import UploadStateStore
-from strava.uploader import Uploader
+from strava.uploader import Uploader, validate_activity_ids
 
 NOTICE_UNCERTAIN = "uncertain_outcomes_are_never_retried_automatically"
 EMIT_INTERVAL_S = 0.2
@@ -181,8 +181,14 @@ def _select(uploader: Uploader, selector: Selector) -> list[Any]:
     )
 
 
+def _check_ids(workspace: Path, selector: Selector) -> None:
+    if selector.activity_ids is not None:  # SPEC-008: refuse before any state is touched
+        validate_activity_ids(workspace, state_path(workspace), selector.activity_ids)
+
+
 def upload_dry_run(request: UploadDryRunRequest, context: Context) -> dict[str, Any]:
     with WorkspaceLock(request.workspace, "upload.dry_run"):
+        _check_ids(request.workspace, request.selector)
         with UploadStateStore(state_path(request.workspace)) as store:
             uploader = Uploader(request.workspace, store)
             selected = _select(uploader, request.selector)
@@ -271,6 +277,7 @@ class _UploadMonitor:
 
 def upload_run(request: UploadRunRequest, context: Context) -> dict[str, Any]:
     with WorkspaceLock(request.workspace, "upload.run"):
+        _check_ids(request.workspace, request.selector)
         with UploadStateStore(state_path(request.workspace)) as store:
             planner = Uploader(request.workspace, store)
             selected = _select(planner, request.selector)

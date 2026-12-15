@@ -26,8 +26,8 @@ and safer: nothing outside the list can be submitted by that call.
 - Exactly one of `limit`, `activity_id`, `activity_ids`, `all` must be given (the existing validator is extended).
 - `activity_ids` has 1 to 5000 entries; each is a non-empty string of at most 128 characters. Duplicates are collapsed.
 - **Every** listed id must be a known recovery record. If any is unknown, the whole request is refused with the existing unknown-activity
-  error, which lists the unknown ids, **before** any access preparation, network call, reservation or state change.
-- The selection contains exactly the records of the listed ids, in manifest order (not request order, so the result is deterministic),
+  error, which lists the unknown ids, **before** any access preparation, network call, reservation or state change. The check reads the manifest and opens the recovery database read-only; the writable store is not opened, created, migrated or reconciled for a refused request.
+- The selection contains exactly the records of the listed ids, in manifest order (not request order, so the result is deterministic; retained records absent from the manifest follow, ordered by id),
   each classified by the unchanged `classify_actions` / `submission_permission` rules. Records outside the list are never selected,
   however many are pending.
 - `from_date` / `to_date` still apply on top (intersection); `limit` cannot be combined with `activity_ids` (the exactly-one rule).

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
@@ -40,6 +41,30 @@ class ProcessingJob:
     polls: int = 0
     failures: int = 0
     deferred: bool = False
+
+
+def validate_activity_ids(workspace: Path, database: Path, activity_ids: Sequence[str]) -> None:
+    """SPEC-008 AC-03: refuse an unknown id before any writable state is opened, migrated or reconciled.
+
+    Known ids are those of the current manifest plus the ids already retained in the recovery database,
+    which is only ever opened read-only here.
+    """
+    manifest, _ = MigrationManifest.load(workspace)
+    known = {a.stable_activity_id for a in manifest.activities}
+    if database.exists():
+        connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
+        try:
+            known.update(
+                row[0]
+                for row in connection.execute("SELECT stable_activity_id FROM recovery_activities")
+            )
+        except sqlite3.DatabaseError:
+            pass  # an unreadable or older database is handled by the normal open path
+        finally:
+            connection.close()
+    unknown = sorted(set(activity_ids) - known)
+    if unknown:
+        raise ValidationError("Unknown recovery activity: " + ", ".join(unknown[:20]))
 
 
 class Uploader:
@@ -92,6 +117,19 @@ class Uploader:
             unknown = sorted(wanted - known)
             if unknown:  # SPEC-008: the whole request is refused before anything starts
                 raise ValidationError("Unknown recovery activity: " + ", ".join(unknown[:20]))
+        if (
+            wanted is not None
+        ):  # manifest order; retained records absent from the manifest follow by id
+            position = {a.stable_activity_id: i for i, a in enumerate(self.manifest.activities)}
+            records = tuple(
+                sorted(
+                    records,
+                    key=lambda r: (
+                        position.get(r.stable_activity_id, len(position)),
+                        r.stable_activity_id,
+                    ),
+                )
+            )
         for record in records:
             if activity_id is not None and record.stable_activity_id != activity_id:
                 continue

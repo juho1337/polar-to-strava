@@ -121,3 +121,47 @@ def test_uncertain_and_uploaded_records_are_never_upgraded_to_a_submission(
         ]
         submits = [a.stable_activity_id for a in by_list if a.kind == Action.SUBMIT]
         assert submits == [ids[2]]  # only the untouched record can be submitted
+
+
+def test_selection_follows_manifest_order_even_when_it_differs_from_id_order(
+    tmp_path: Path,
+) -> None:  # AC-02 (Codex review)
+    import json
+
+    root, ids = multi_workspace(tmp_path, 4)
+    manifest_path = root / "migration-manifest.json"
+    payload = json.loads(manifest_path.read_text(encoding="utf-8"))
+    payload["activities"].reverse()  # manifest order is now the reverse of id order
+    manifest_path.write_text(json.dumps(payload), encoding="utf-8")
+    with UploadStateStore(root / "migration-state.sqlite3") as store:
+        selected = Uploader(root, store).select(activity_ids=[ids[0], ids[3], ids[1]])
+        assert [a.stable_activity_id for a in selected] == [ids[3], ids[1], ids[0]]
+
+
+def test_an_unknown_id_is_refused_before_any_state_is_created_or_changed(
+    tmp_path: Path,
+) -> None:  # AC-03 (Codex review)
+    import hashlib
+
+    root, ids = multi_workspace(tmp_path, 3)
+    database = root / "migration-state.sqlite3"
+    request = {"workspace": str(root), "selector": {"activity_ids": [ids[0], "sha256:nope"]}}
+    for command in ("upload.dry_run", "upload.run"):
+        code, lines, _ = call(
+            command,
+            (
+                dict(request, credentials={"client_id": "c", "client_secret": "s"})
+                if command == "upload.run"
+                else request
+            ),
+        )
+        assert code != 0 and results(lines)["type"] == "error"
+        assert not database.exists()  # no database was opened, created or reconciled
+    # with an existing database the bytes stay identical
+    with UploadStateStore(database) as store:
+        Uploader(root, store)
+    before = hashlib.sha256(database.read_bytes()).hexdigest()
+    for command in ("upload.dry_run",):
+        code, lines, _ = call(command, request)
+        assert code != 0
+    assert hashlib.sha256(database.read_bytes()).hexdigest() == before
