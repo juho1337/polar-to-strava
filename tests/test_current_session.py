@@ -587,3 +587,30 @@ def test_tcx_conversion_keeps_altitude_below_the_fit_minimum(tmp_path: Path) -> 
         min(p.altitude_m for p in result.activities[0].trackpoints if p.altitude_m is not None)
         == -600.0
     )
+
+
+def test_audit_decides_altitude_substitution_per_exercise(tmp_path: Path) -> None:
+    # exercise 1 has an impossible sensor stream (route altitudes used); exercise 2 keeps its plausible
+    # sensor stream and ignores its route altitudes: the audit must expect 3 + 10 samples, not 3 + 3
+    from polar import PolarImporter
+    from services.audit import MigrationAudit
+    from services.validation import ActivityValidator
+
+    payload = _set_sensor_altitude(make_session(), [10.0, -499.0, -520.0, -548.0] + [5.0] * 6)
+    second = deepcopy(make_session()["exercises"][0])
+    second["startTime"] = "2030-06-01T12:01:00"
+    second["stopTime"] = "2030-06-01T12:01:10"
+    second["routes"]["route"]["startTime"] = "2030-06-01T12:01:00"
+    payload["stopTime"] = "2030-06-01T12:01:10"
+    payload["exercises"].append(second)
+    source = tmp_path / "source"
+    source.mkdir()
+    write(source, payload)
+    report = MigrationAudit(PolarImporter(), ActivityValidator(fit_output=True)).run(
+        source, tmp_path / "audit"
+    )
+    row = report["activities"][0]
+    assert row["status"] == "converted"
+    assert row["domain_counts"]["altitude"] == 3 + 10
+    assert "source_altitude_loss" not in row["warnings"]
+    assert row["migration_status"] != "excluded_unresolved"
