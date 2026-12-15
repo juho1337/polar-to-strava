@@ -7,6 +7,9 @@ new tags use `MAJOR.MINOR.PATCH` and `vMAJOR.MINOR.PATCH`. Existing tags are unc
 
 - An activity whose altitude samples fall below the FIT minimum of −500 m is now excluded at validation with a clear
   message (count and lowest value) instead of failing late in FIT encoding. The data is not altered or dropped.
+- When a Polar sensor altitude stream contains values below −500 m (impossible for FIT) and the GPS route has plausible
+  altitudes, the whole sensor stream is replaced by the route altitudes for that exercise and the audit reports
+  `adapter_altitude_from_route_sensor_below_fit_minimum:<n>` (SPEC-009). Otherwise the session stays excluded.
 - Discover and audit Polar training exports locally; produce validated FIT migration
   artifacts, review reports and a content-identified manifest. TCX conversion remains
   available. Supported measurements are preserved; ambiguous or invalid data is reported

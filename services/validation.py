@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from domain import Activity
+from domain.models import FIT_MIN_ALTITUDE_M
 
 
 class ValidationSeverity(StrEnum):
@@ -40,10 +41,6 @@ class Validator(Protocol):
     """A reusable validation component for importers and exporters."""
 
     def validate(self, activity: Activity) -> ValidationResult: ...
-
-
-# FIT `enhanced_altitude` is stored as (altitude + 500 m) * 5 in an unsigned field: nothing below -500 m can be written.
-FIT_MIN_ALTITUDE_M = -500.0
 
 
 class ActivityValidator:
