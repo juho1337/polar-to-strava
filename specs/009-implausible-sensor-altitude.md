@@ -32,6 +32,7 @@ In every other case behavior is unchanged: a plausible sensor stream is kept as 
 - No altitude smoothing, correction, offsetting or clamping; values are used exactly as recorded.
 - Source files are never modified. FIT verification is not weakened: the generated FIT is verified against the same domain values as always (which now carry the route altitudes).
 - No change to upload logic, identifiers or contract.
+- The FIT-only validation error applies to FIT workflows only (audit and migration, `ActivityValidator(fit_output=True)`); plain TCX conversion keeps every recorded value.
 
 ## Edge cases
 
@@ -51,4 +52,4 @@ In every other case behavior is unchanged: a plausible sensor stream is kept as 
 
 ## Completion
 
-Implemented in PR #17. AC-01..AC-06 are covered by `tests/test_current_session.py` (importer, FIT round-trip, audit). Audit mirrors the importer so the intended substitution is not reported as `source_altitude_loss`; the one-second edge-waypoint tolerance applies to the substituted altitude as it does to GPS. Checked read-only on the owner's real export: the single affected session now audits as ready to migrate with warning `adapter_altitude_from_route_sensor_below_fit_minimum:461`. No deviations.
+Implemented in PR #17. AC-01..AC-06 are covered by `tests/test_current_session.py` (importer, FIT round-trip, audit). Audit mirrors the importer so the intended substitution is not reported as `source_altitude_loss`; the one-second edge-waypoint tolerance applies to the substituted altitude as it does to GPS. Checked read-only on the owner's real export: the single affected session now audits as ready to migrate with warning `adapter_altitude_from_route_sensor_below_fit_minimum:461`. Deviations after Codex review: the validation error is FIT-only (TCX conversion keeps such values), and the audit takes the route altitude count from all route waypoints with the same edge tolerance as GPS instead of re-deriving the importer's filtering.

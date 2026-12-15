@@ -57,9 +57,15 @@ def test_altitude_below_the_fit_minimum_is_a_clear_validation_error() -> None:
             update={"laps": (Lap(index=1, started_at=now, ended_at=now, trackpoints=points),)}
         )
 
-    bad = ActivityValidator().validate(with_altitudes(10.0, -499.9, -501.8, -548.0))
+    bad = ActivityValidator(fit_output=True).validate(with_altitudes(10.0, -499.9, -501.8, -548.0))
     assert not bad.is_valid
     issue = next(i for i in bad.issues if i.code == "track.altitude_below_fit_minimum")
     assert "2 altitude samples" in issue.message and "-548" in issue.message
     assert issue.severity is ValidationSeverity.ERROR
-    assert ActivityValidator().validate(with_altitudes(10.0, -500.0, -499.9, 2843.0)).is_valid
+    assert (
+        ActivityValidator(fit_output=True)
+        .validate(with_altitudes(10.0, -500.0, -499.9, 2843.0))
+        .is_valid
+    )
+    # a TCX conversion keeps the recorded values: no FIT-only rule applies
+    assert ActivityValidator().validate(with_altitudes(10.0, -548.0)).is_valid

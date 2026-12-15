@@ -83,7 +83,7 @@ def _audit_under_lock(
     workers: int | None = None,
 ) -> dict[str, Any]:
     """Run the audit. The caller must already hold the workspace lock."""
-    return MigrationAudit(PolarImporter(), ActivityValidator()).run(
+    return MigrationAudit(PolarImporter(), ActivityValidator(fit_output=True)).run(
         source,
         workspace,
         overwrite,
@@ -143,7 +143,7 @@ def audit_dry_run(request: AuditRequest, context: Context) -> dict[str, Any]:
     """Discovery plus a parse/validation preview. No FIT is built or verified; nothing is written."""
     from core.errors import AuditCancelledError, ConfigurationError
 
-    importer, validator = PolarImporter(), ActivityValidator()
+    importer, validator = PolarImporter(), ActivityValidator(fit_output=True)
     context.emit.event("audit.phase", phase="discovery_started", total=0)
     paths = tuple(importer.scan(request.source))
     context.emit.event("audit.phase", phase="discovery_completed", total=len(paths))

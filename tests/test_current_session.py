@@ -534,9 +534,56 @@ def test_audit_accepts_the_route_altitude_substitution_without_source_loss(
         source,
         _set_sensor_altitude(make_session(), [10.0, -499.0, -520.0, -548.0] + [5.0] * 6),
     )
-    report = MigrationAudit(PolarImporter(), ActivityValidator()).run(source, tmp_path / "audit")
+    report = MigrationAudit(PolarImporter(), ActivityValidator(fit_output=True)).run(
+        source, tmp_path / "audit"
+    )
     row = report["activities"][0]
     assert row["status"] == "converted"
     assert "adapter_altitude_from_route_sensor_below_fit_minimum:2" in row["warnings"]
     assert "source_altitude_loss" not in row["warnings"]
-    assert row["domain_counts"]["altitude"] == row["source_counts"]["altitude"] == 3
+    assert (
+        row["domain_counts"]["altitude"] == 3
+    )  # the route altitudes; source_counts keeps the discarded sensor count
+
+
+def test_audit_matches_the_importers_route_filtering_at_the_edge(tmp_path: Path) -> None:
+    # a waypoint 0.5 s after the exercise carries an impossible altitude; the importer drops it before deciding,
+    # so it must neither block the substitution nor count as lost altitude in the audit
+    from polar import PolarImporter
+    from services.audit import MigrationAudit
+    from services.validation import ActivityValidator
+
+    payload = _set_sensor_altitude(make_session(), [10.0, -499.0, -520.0, -548.0] + [5.0] * 6)
+    payload["exercises"][0]["routes"]["route"]["wayPoints"].append(
+        {"latitude": 60.1003, "longitude": 24.9003, "altitude": -600.0, "elapsedMillis": 10500}
+    )
+    source = tmp_path / "source"
+    source.mkdir()
+    write(source, payload)
+    report = MigrationAudit(PolarImporter(), ActivityValidator(fit_output=True)).run(
+        source, tmp_path / "audit"
+    )
+    row = report["activities"][0]
+    assert row["status"] == "converted"
+    assert "adapter_altitude_from_route_sensor_below_fit_minimum:2" in row["warnings"]
+    assert "source_altitude_loss" not in row["warnings"]
+    assert row["domain_counts"]["altitude"] == 3
+    assert "_route_altitude" not in row["source_counts"]
+
+
+def test_tcx_conversion_keeps_altitude_below_the_fit_minimum(tmp_path: Path) -> None:
+    from polar import PolarImporter
+    from services import ConversionService
+    from services.validation import ActivityValidator
+
+    payload = _set_sensor_altitude(make_session(), [10.0, -600.0] + [5.0] * 8)
+    payload["exercises"][0]["routes"] = {}
+    source = tmp_path / "source"
+    source.mkdir()
+    path = write(source, payload)
+    result = ConversionService(PolarImporter(), ActivityValidator()).import_folder(source)
+    assert result.activities and path.exists()
+    assert (
+        min(p.altitude_m for p in result.activities[0].trackpoints if p.altitude_m is not None)
+        == -600.0
+    )

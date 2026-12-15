@@ -26,7 +26,6 @@ from core.atomic import atomic_write_text, remove_stale_temporaries
 from core.contracts import ActivityImporter
 from core.errors import AuditCancelledError, ConfigurationError
 from domain import Activity, Sport
-from domain.models import FIT_MIN_ALTITUDE_M
 from fit import FITBuilder, FITWriter
 from fit.builder import SPORTS, fit_time
 from polar import PolarImporter
@@ -60,6 +59,7 @@ def _source_info(path: Path) -> tuple[str | None, dict[str, int]]:
     """Read only the source fields needed to inventory raw sensor availability."""
     result = {sensor: 0 for sensor in SENSORS}
     result["left_crank_power"] = 0
+    result["_route_altitude"] = 0
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, ValueError):
@@ -143,7 +143,6 @@ def _current_source_info(
         container = exercise.get("samples")
         streams = container.get("samples") if isinstance(container, dict) else None
         sensor_altitude = False
-        altitude_values: list[float] = []
         for stream in streams if isinstance(streams, list) else []:
             if not isinstance(stream, dict) or not isinstance(stream.get("values"), list):
                 continue
@@ -152,30 +151,11 @@ def _current_source_info(
             if kind in CURRENT_SOURCE_STREAMS:
                 result[CURRENT_SOURCE_STREAMS[kind]] += count
                 sensor_altitude = sensor_altitude or (kind == "ALTITUDE" and count > 0)
-                if kind == "ALTITUDE":
-                    altitude_values = [v for v in stream["values"] if _present(v)]
             elif kind.startswith("LEFT_CRANK"):
                 result["left_crank_power"] += count
         routes = exercise.get("routes")
         route = routes.get("route") if isinstance(routes, dict) else None
         waypoints = route.get("wayPoints") if isinstance(route, dict) else None
-        # SPEC-009: mirror the importer; an implausible sensor altitude stream is replaced by the route altitudes
-        route_altitudes = [
-            item["altitude"]
-            for item in (waypoints if isinstance(waypoints, list) else [])
-            if isinstance(item, dict)
-            and _present(item.get("latitude"))
-            and _present(item.get("longitude"))
-            and _present(item.get("altitude"))
-        ]
-        substituted = bool(
-            altitude_values
-            and min(altitude_values) < FIT_MIN_ALTITUDE_M
-            and route_altitudes
-            and min(route_altitudes) >= FIT_MIN_ALTITUDE_M
-        )
-        if substituted:
-            result["altitude"] -= len(altitude_values)
         for item in waypoints if isinstance(waypoints, list) else []:
             if (
                 isinstance(item, dict)
@@ -183,8 +163,12 @@ def _current_source_info(
                 and _present(item.get("longitude"))
             ):
                 result["gps"] += 1
-                if (not sensor_altitude or substituted) and _present(item.get("altitude")):
-                    result["altitude"] += 1
+                if _present(item.get("altitude")):
+                    result[
+                        "_route_altitude"
+                    ] += 1  # SPEC-009: what a route-altitude substitution would carry
+                    if not sensor_altitude:
+                        result["altitude"] += 1
     return name, result
 
 
@@ -311,7 +295,9 @@ def _edge_waypoints_dropped(activity: Activity) -> int:
     return total
 
 
-def _warnings(activity: Activity, source: dict[str, int], counts: dict[str, int]) -> list[str]:
+def _warnings(
+    activity: Activity, source: dict[str, int], counts: dict[str, int], route_altitude: int = 0
+) -> list[str]:
     warnings: list[str] = []
     for sensor in ("gps", "hr"):
         if counts[sensor] == 0:
@@ -344,8 +330,10 @@ def _warnings(activity: Activity, source: dict[str, int], counts: dict[str, int]
         for code in activity.extensions.get("diagnostics") or ()
     )
     for sensor in SENSORS:
-        edge = sensor == "gps" or (sensor == "altitude" and route_altitude_used)
-        expected = source[sensor] - (edge_noise if edge else 0)
+        expected = source[sensor] - (edge_noise if sensor == "gps" else 0)
+        if sensor == "altitude" and route_altitude_used:
+            # SPEC-009: the sensor stream was replaced; the route altitudes are the expected source (same edge tolerance as GPS)
+            expected = route_altitude - edge_noise
         if sensor != "power" and expected > counts[sensor]:
             warnings.append(f"source_{sensor}_loss")
     points = activity.trackpoints
@@ -446,6 +434,7 @@ def _process_one(
     stages: dict[str, float] = {}
     mark = perf_counter()
     sport, source_counts = _source_info(path)
+    route_altitude = source_counts.pop("_route_altitude", 0)  # internal, not part of the report
     source_metadata = _source_metadata(path)
     stages["source_read"] = perf_counter() - mark
     row: dict[str, Any] = {
@@ -530,7 +519,7 @@ def _process_one(
         descent_m=activity.descent_m,
         domain_counts=counts,
     )
-    row["warnings"] = _warnings(activity, source_counts, counts) + [
+    row["warnings"] = _warnings(activity, source_counts, counts, route_altitude) + [
         issue.code for issue in validation.issues if issue.severity.value == "warning"
     ]
     verified: FitFile | None = None
