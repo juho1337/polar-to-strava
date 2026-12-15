@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
@@ -73,11 +73,13 @@ class Uploader:
         *,
         limit: int | None = None,
         activity_id: str | None = None,
+        activity_ids: Sequence[str] | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
     ) -> list[ActionDecision]:
         if limit is not None and limit < 1:
             raise ValidationError("Selection limit must be positive")
+        wanted = frozenset(activity_ids) if activity_ids is not None else None
         selected: list[ActionDecision] = []
         new = 0
         records = self.store.records()
@@ -85,8 +87,15 @@ class Uploader:
             r.stable_activity_id == activity_id for r in records
         ):
             raise ValidationError("Unknown recovery activity")
+        if wanted is not None:
+            known = {r.stable_activity_id for r in records}
+            unknown = sorted(wanted - known)
+            if unknown:  # SPEC-008: the whole request is refused before anything starts
+                raise ValidationError("Unknown recovery activity: " + ", ".join(unknown[:20]))
         for record in records:
             if activity_id is not None and record.stable_activity_id != activity_id:
+                continue
+            if wanted is not None and record.stable_activity_id not in wanted:
                 continue
             if from_date or to_date:
                 started = None

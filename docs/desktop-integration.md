@@ -1,4 +1,4 @@
-# Desktop integration contract (1.2)
+# Desktop integration contract (1.3)
 
 The Python engine is the only migration engine. A desktop host (the future JuhoRunLab app)
 drives it through `polar-to-strava-engine`, never by parsing CLI text. Specification:
@@ -170,3 +170,12 @@ See [SPEC-004](../specs/004-desktop-integration-contract.md#ui-component-mapping
 
 `timezone.revert` removes manual timezone overrides of the listed activities and reruns the audit; they return to `requires_configuration`. It needs `confirm: true` and is all-or-nothing: an id without an override (`no_override`), with any upload history (`upload_exists`) or missing from the source (`source_mismatch`) fails the whole request with `validation_failed` and per-item `details.items`. Generated FITs of reverted activities are deleted (only inside `<workspace>/fits`) so a later correction cannot reuse a FIT with the old start time. Original Polar files and the recovery database are never modified; nothing is uploaded. To change a correction: revert, then `timezone.apply` again. Hosts check `version.contract >= 1.2` first.
 
+
+## Upload selection by an explicit id list (1.3, SPEC-008)
+
+`upload.dry_run` and `upload.run` accept `selector.activity_ids` (1 to 5000 stable activity ids) as the fourth selector, alone, instead of
+`limit`, `activity_id` or `all`. Only the listed activities can be selected by that call. If any id is unknown the whole request is refused
+(`Unknown recovery activity: <ids>`) before access preparation, any network call or any state change. Duplicates are collapsed and the
+selection follows manifest order. `from_date` / `to_date` still narrow it. Uncertain, uploaded and blocked records behave exactly as with
+`activity_id`: never upgraded to a submission, never retried automatically. A host checks `version.contract >= 1.3` before sending the field;
+an older engine rejects it as an unknown field.

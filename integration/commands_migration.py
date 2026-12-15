@@ -175,6 +175,7 @@ def _select(uploader: Uploader, selector: Selector) -> list[Any]:
     return uploader.select(
         limit=selector.limit,
         activity_id=selector.activity_id,
+        activity_ids=selector.activity_ids,
         from_date=selector.from_date,
         to_date=selector.to_date,
     )

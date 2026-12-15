@@ -4,9 +4,17 @@ from __future__ import annotations
 
 from datetime import date
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import (
+    AwareDatetime,
+    BaseModel,
+    ConfigDict,
+    Field,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+)
 
 
 class Request(BaseModel):
@@ -53,14 +61,24 @@ class Selector(BaseModel):
     model_config = ConfigDict(extra="forbid")
     limit: int | None = Field(default=None, ge=1)
     activity_id: str | None = None
+    # SPEC-008: an explicit approved list; nothing outside it can be selected by this call.
+    activity_ids: list[Annotated[str, StringConstraints(min_length=1, max_length=128)]] | None = (
+        Field(default=None, min_length=1, max_length=5000)
+    )
     all: bool = False
     from_date: date | None = None
     to_date: date | None = None
 
     @model_validator(mode="after")
     def exactly_one(self) -> Selector:
-        if sum((self.limit is not None, self.activity_id is not None, self.all)) != 1:
-            raise ValueError("choose exactly one of limit, activity_id or all")
+        chosen = (
+            self.limit is not None,
+            self.activity_id is not None,
+            self.activity_ids is not None,
+            self.all,
+        )
+        if sum(chosen) != 1:
+            raise ValueError("choose exactly one of limit, activity_id, activity_ids or all")
         return self
 
 
