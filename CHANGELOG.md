@@ -5,6 +5,8 @@ new tags use `MAJOR.MINOR.PATCH` and `vMAJOR.MINOR.PATCH`. Existing tags are unc
 
 ## 0.2.0 — Unreleased
 
+- An activity whose altitude samples fall below the FIT minimum of −500 m is now excluded at validation with a clear
+  message (count and lowest value) instead of failing late in FIT encoding. The data is not altered or dropped.
 - Discover and audit Polar training exports locally; produce validated FIT migration
   artifacts, review reports and a content-identified manifest. TCX conversion remains
   available. Supported measurements are preserved; ambiguous or invalid data is reported

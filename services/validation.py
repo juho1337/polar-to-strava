@@ -42,6 +42,10 @@ class Validator(Protocol):
     def validate(self, activity: Activity) -> ValidationResult: ...
 
 
+# FIT `enhanced_altitude` is stored as (altitude + 500 m) * 5 in an unsigned field: nothing below -500 m can be written.
+FIT_MIN_ALTITUDE_M = -500.0
+
+
 class ActivityValidator:
     """Checks cross-format constraints not enforced by immutable domain models."""
 
@@ -56,6 +60,26 @@ class ActivityValidator:
                         message="Activity has no laps or trackpoints.",
                         severity=ValidationSeverity.WARNING,
                         field="laps",
+                    )
+                )
+            below = [
+                altitude
+                for lap in activity.laps
+                for point in lap.trackpoints
+                if (altitude := point.recorded_altitude_m) is not None
+                and altitude < FIT_MIN_ALTITUDE_M
+            ]
+            if below:
+                issues.append(
+                    ValidationIssue(
+                        code="track.altitude_below_fit_minimum",
+                        message=(
+                            f"{len(below)} altitude samples are below the FIT minimum of "
+                            f"{FIT_MIN_ALTITUDE_M:.0f} m (lowest {min(below):.0f} m); the source "
+                            "altitude is implausible and cannot be written to a FIT file."
+                        ),
+                        severity=ValidationSeverity.ERROR,
+                        field="altitude_m",
                     )
                 )
             if activity.distance_m is not None and activity.distance_m == 0:
