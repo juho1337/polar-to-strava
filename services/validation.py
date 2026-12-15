@@ -5,6 +5,7 @@ from enum import StrEnum
 from typing import Protocol
 
 from domain import Activity
+from domain.models import FIT_MIN_ALTITUDE_M
 
 
 class ValidationSeverity(StrEnum):
@@ -43,7 +44,14 @@ class Validator(Protocol):
 
 
 class ActivityValidator:
-    """Checks cross-format constraints not enforced by immutable domain models."""
+    """Checks cross-format constraints not enforced by immutable domain models.
+
+    ``fit_output`` adds the checks that only matter when a FIT file will be written (audit and migration);
+    plain TCX conversion keeps every measurement as recorded.
+    """
+
+    def __init__(self, fit_output: bool = False) -> None:
+        self._fit_output = fit_output
 
     def validate(self, activity: Activity) -> ValidationResult:
         """Validate safely; malformed runtime inputs become structured issues."""
@@ -56,6 +64,30 @@ class ActivityValidator:
                         message="Activity has no laps or trackpoints.",
                         severity=ValidationSeverity.WARNING,
                         field="laps",
+                    )
+                )
+            below = (
+                []
+                if not self._fit_output
+                else [
+                    altitude
+                    for lap in activity.laps
+                    for point in lap.trackpoints
+                    if (altitude := point.recorded_altitude_m) is not None
+                    and altitude < FIT_MIN_ALTITUDE_M
+                ]
+            )
+            if below:
+                issues.append(
+                    ValidationIssue(
+                        code="track.altitude_below_fit_minimum",
+                        message=(
+                            f"{len(below)} altitude samples are below the FIT minimum of "
+                            f"{FIT_MIN_ALTITUDE_M:.0f} m (lowest {min(below):.0f} m); the source "
+                            "altitude is implausible and cannot be written to a FIT file."
+                        ),
+                        severity=ValidationSeverity.ERROR,
+                        field="altitude_m",
                     )
                 )
             if activity.distance_m is not None and activity.distance_m == 0:

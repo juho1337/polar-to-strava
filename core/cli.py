@@ -195,7 +195,7 @@ def audit(
     progress = AuditProgressRenderer(console, output)
     try:
         with progress, WorkspaceLock(output, "audit"):
-            report = MigrationAudit(PolarImporter(), ActivityValidator()).run(
+            report = MigrationAudit(PolarImporter(), ActivityValidator(fit_output=True)).run(
                 input,
                 output,
                 overwrite,

@@ -28,6 +28,7 @@ from domain import (
     TrackPoint,
     Zone,
 )
+from domain.models import FIT_MIN_ALTITUDE_M
 from polar.training_session import _number, _sport, _time
 
 # Polar sport id -> legacy Polar sport name. Derived from evidence, not documentation: 2,876 sessions of
@@ -300,7 +301,21 @@ def _lap_bounds(
 def _trackpoints(
     slots: dict[datetime, dict[str, float]],
     route: list[tuple[datetime, float, float, float | None]],
+    diagnostics: set[str] | None = None,
 ) -> list[TrackPoint]:
+    # SPEC-009: a sensor altitude stream with impossible values (below what FIT can store) is discarded as a
+    # whole when the route has plausible altitudes; the two sources are still never mixed.
+    implausible = sum(
+        1 for values in slots.values() if values.get("altitude_m", 0.0) < FIT_MIN_ALTITUDE_M
+    )
+    route_altitudes = [altitude for _, _, _, altitude in route if altitude is not None]
+    if implausible and route_altitudes and min(route_altitudes) >= FIT_MIN_ALTITUDE_M:
+        slots = {
+            at: {k: v for k, v in values.items() if k != "altitude_m"}
+            for at, values in slots.items()
+        }
+        if diagnostics is not None:
+            diagnostics.add(f"altitude_from_route_sensor_below_fit_minimum:{implausible}")
     has_sensor_altitude = any("altitude_m" in values for values in slots.values())
     # keyed by (instant, ordinal): the first observation at an instant joins the sensor slot, further route
     # waypoints at the very same instant stay separate observations instead of overwriting each other
@@ -385,7 +400,7 @@ def parse_current_training_session(
         effective_ends.append(end)
         slots = _sample_slots(exercise, start, duration_s, diagnostics)
         route = _route_points(exercise, offset, start, end, diagnostics)
-        exercise_points = _trackpoints(slots, route)
+        exercise_points = _trackpoints(slots, route, diagnostics)
         all_points.extend(exercise_points)
         distance = _number(exercise.get("distanceMeters"), "exercise distanceMeters")
         if distance is None:

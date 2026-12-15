@@ -61,6 +61,10 @@ class ActivitySource(StrEnum):
     UNKNOWN = "unknown"
 
 
+# FIT stores altitude as (altitude + 500 m) * 5 in an unsigned field: nothing below this can be written.
+FIT_MIN_ALTITUDE_M = -500.0
+
+
 class DomainModel(BaseModel):
     """Base class for immutable domain values."""
 
