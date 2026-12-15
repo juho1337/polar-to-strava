@@ -165,3 +165,22 @@ def test_an_unknown_id_is_refused_before_any_state_is_created_or_changed(
         code, lines, _ = call(command, request)
         assert code != 0
     assert hashlib.sha256(database.read_bytes()).hexdigest() == before
+
+
+def test_a_retained_schema_1_record_is_known_to_the_list_selector(tmp_path: Path) -> None:
+    """Codex review: retained legacy ids behave exactly as with `activity_id` (and migrate normally)."""
+    from tests.test_strava_state import legacy
+    from tests.test_strava_uploader import workspace
+
+    root, _ = workspace(
+        tmp_path
+    )  # manifest has one activity; "legacy" is retained in the old database
+    database = root / "migration-state.sqlite3"
+    legacy(database, status="uploaded", strava_upload_id="42", attempt_count=1)
+    request = {"workspace": str(root), "selector": {"activity_ids": ["legacy"]}}
+    code, lines, _ = call("upload.dry_run", request)
+    assert code == 0, lines[-1]
+    assert [a["stable_activity_id"] for a in results(lines)["summary"]["actions"]] == ["legacy"]
+    single = {"workspace": str(root), "selector": {"activity_id": "legacy"}}
+    _, lines2, _ = call("upload.dry_run", single)
+    assert results(lines2)["summary"]["actions"] == results(lines)["summary"]["actions"]

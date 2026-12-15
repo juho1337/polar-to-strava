@@ -54,10 +54,20 @@ def validate_activity_ids(workspace: Path, database: Path, activity_ids: Sequenc
     if database.exists():
         connection = sqlite3.connect(f"{database.resolve().as_uri()}?mode=ro", uri=True)
         try:
-            known.update(
-                row[0]
-                for row in connection.execute("SELECT stable_activity_id FROM recovery_activities")
+            tables = {
+                r[0]
+                for r in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            }
+            # schema 2 keeps records in recovery_activities; a supported schema-1 database in uploads
+            table = (
+                "recovery_activities"
+                if "recovery_activities" in tables
+                else "uploads" if "uploads" in tables else None
             )
+            if table is not None:
+                known.update(
+                    row[0] for row in connection.execute(f"SELECT stable_activity_id FROM {table}")
+                )
         except sqlite3.DatabaseError:
             pass  # an unreadable or older database is handled by the normal open path
         finally:
