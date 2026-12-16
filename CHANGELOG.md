@@ -5,6 +5,8 @@ new tags use `MAJOR.MINOR.PATCH` and `vMAJOR.MINOR.PATCH`. Existing tags are unc
 
 ## 0.2.0 — Unreleased
 
+- `timezone.preview` errors for an ambiguous or nonexistent local time (daylight-saving change) now include `candidate_offsets`,
+  the real offsets the time can mean in the chosen zone (contract 1.4, SPEC-010, additive). Nothing is guessed or applied.
 - An activity whose altitude samples fall below the FIT minimum of −500 m is now excluded at validation with a clear
   message (count and lowest value) instead of failing late in FIT encoding. The data is not altered or dropped.
 - When a Polar sensor altitude stream contains values below −500 m (impossible for FIT) and the GPS route has plausible

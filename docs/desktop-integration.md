@@ -1,4 +1,4 @@
-# Desktop integration contract (1.3)
+# Desktop integration contract (1.4)
 
 The Python engine is the only migration engine. A desktop host (the future JuhoRunLab app)
 drives it through `polar-to-strava-engine`, never by parsing CLI text. Specification:
@@ -152,7 +152,11 @@ so a host can detect duplicates before uploading. It never writes to Strava, tak
 - An IANA zone is a *suggestion* the user chose explicitly, evaluated at the activity's date with
   historical rules. Ambiguous or nonexistent local times at a daylight-saving change are errors
   (`ambiguous_local_time`, `nonexistent_local_time`); offsets with seconds are rejected. The host
-  location is never used. Offsets keep the existing `+HH:MM` range (-14:00..+14:00).
+  location is never used. These two errors carry `candidate_offsets` (contract 1.4, SPEC-010): the
+  `+HH:MM` offsets the wall-clock time can mean in the zone on that date (both sides of the clock
+  change, ascending), computed by the engine so a host needs no time zone database of its own. A host
+  offers them as choices (an explicit offset, previewed and confirmed as usual) and treats an absent
+  field (engine < 1.4) as "no suggestions". Offsets keep the existing `+HH:MM` range (-14:00..+14:00).
 - `timezone.apply` needs `confirm: true`, validates everything first (nothing is written on
   failure), merges into the `config_version 1` file atomically (default
   `<workspace>/migration-config.json`), reruns the audit and reports each activity's new status. It

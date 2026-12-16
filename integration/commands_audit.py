@@ -276,7 +276,7 @@ def _offset_text(delta: timedelta) -> str | None:
     return f"{sign}{abs(minutes) // 60:02d}:{abs(minutes) % 60:02d}"
 
 
-def _iana_offset(local: datetime, zone: str) -> tuple[str | None, dict[str, str] | None]:
+def _iana_offset(local: datetime, zone: str) -> tuple[str | None, dict[str, Any] | None]:
     try:
         tz = ZoneInfo(zone)
     except (ZoneInfoNotFoundError, ValueError, OSError):
@@ -289,10 +289,15 @@ def _iana_offset(local: datetime, zone: str) -> tuple[str | None, dict[str, str]
     if first.utcoffset() != second.utcoffset():
         roundtrip = first.astimezone(UTC).astimezone(tz).replace(tzinfo=None)
         code = "nonexistent_local_time" if roundtrip != local else "ambiguous_local_time"
+        # SPEC-010: the offsets this wall-clock time can mean in the zone (both sides of the clock
+        # change), computed here so a host never needs its own time zone database.
+        offsets = sorted({first.utcoffset() or timedelta(0), second.utcoffset() or timedelta(0)})
+        candidates = [text for text in map(_offset_text, offsets) if text is not None]
         return None, {
             "code": code,
             "message": "The local time is ambiguous or does not exist in this zone on that date "
             "(daylight-saving change); choose the offset explicitly.",
+            "candidate_offsets": candidates,
         }
     offset = first.utcoffset()
     assert offset is not None

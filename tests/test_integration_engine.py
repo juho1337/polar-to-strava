@@ -96,7 +96,7 @@ def test_version_and_every_command_registered() -> None:
     code, lines, _ = call("version", {})
     assert code == 0
     summary = results(lines)["summary"]
-    assert summary["contract"] == "1.3" and summary["commands"] == sorted(COMMANDS)
+    assert summary["contract"] == "1.4" and summary["commands"] == sorted(COMMANDS)
     validate(lines)
 
 
@@ -665,6 +665,18 @@ def test_timezone_preview_errors_are_structured(audited: tuple[Path, Path]) -> N
         "code"
     ] == "ambiguous_local_time"
     assert _iana_offset(datetime(2025, 10, 26, 12, 0), "Europe/Helsinki")[0] == "+02:00"
+    # SPEC-010: the error carries the real candidate offsets of both sides of the clock change.
+    assert (_iana_offset(datetime(2025, 10, 26, 3, 30), "Europe/Helsinki")[1] or {})[
+        "candidate_offsets"
+    ] == ["+02:00", "+03:00"]
+    assert (_iana_offset(datetime(2025, 3, 30, 3, 30), "Europe/Helsinki")[1] or {})[
+        "candidate_offsets"
+    ] == ["+02:00", "+03:00"]
+    assert (_iana_offset(datetime(2025, 11, 2, 1, 30), "America/New_York")[1] or {})[
+        "candidate_offsets"
+    ] == ["-05:00", "-04:00"]
+    # Non-DST errors carry no candidate list, and a plain time resolves as before.
+    assert "candidate_offsets" not in (_iana_offset(datetime(2025, 1, 1), "Mars/Olympus")[1] or {})
     # Authoritative source timezone information can never be overridden by a suggestion.
     unresolved = {
         "x": {
