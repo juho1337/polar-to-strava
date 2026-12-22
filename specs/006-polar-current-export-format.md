@@ -1,6 +1,6 @@
 # SPEC-006: Polar current export format (adapter) and evidence-based sport mapping
 
-Status: Approved (owner, 2026-12-06)
+Status: Implemented (approved by owner 2026-12-06)
 Created: 2026-12-06
 Approval: 2026-12-06, Product Owner approved the plan and authorised the specification and implementation ("Hyväksyn ehdottamasi suunnan ... Tue sekä vanhaa että uutta Polar-vientimuotoa").
 Related: [polar-training-session.md](../docs/polar-training-session.md), [SPEC-003](003-audit-performance.md)

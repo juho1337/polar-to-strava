@@ -1,6 +1,6 @@
 # SPEC-005: Strava activity lookup for duplicate detection
 
-Status: Approved (owner, 2026-11-24)
+Status: Implemented (approved by owner 2026-11-24)
 Created: 2026-11-24
 Approval: 2026-11-24, owner decided the three open questions (read_all scope, persisted cache, stored client secret)
 Related: [SPEC-002](002-strava-duplicate-response-and-polling-termination.md), [SPEC-004](004-desktop-integration-contract.md)
